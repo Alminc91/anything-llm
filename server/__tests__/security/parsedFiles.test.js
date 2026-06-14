@@ -1,7 +1,9 @@
 /* eslint-env jest, node */
 // UP-01a AK-11 — Geparste Chat-Anhänge (workspace_parsed_files) dürfen nur im
 // eigenen Workspace und nur vom eigenen Nutzer gelöscht oder eingebettet
-// werden (Upstream f2030343d, GHSA-p5rf-8p88-979c).
+// werden (Upstream f2030343d, GHSA-p5rf-8p88-979c). Ein abgewiesener
+// Einbettversuch löscht den fremden Anhang auch nicht mehr (Upstream
+// 34a42a33e, GHSA-r872-gr59-vf5w).
 //
 // Geprüft wird gegen die echten Routen mit ihrer ganzen Middleware-Kette
 // (siehe endpoints/support/routeHarness.js). Die Anhänge liegen als echte
@@ -161,8 +163,30 @@ describe("fremde_datei (AK-11)", () => {
     expect(result.statusCode).toBe(500);
     expect(result.body).toEqual({ success: false, error: "File not found" });
     expect(Document.addDocuments).not.toHaveBeenCalled();
-    // Der Anhang wurde nicht nach custom-documents verschoben.
+    // Der Anhang wurde nicht nach custom-documents verschoben ...
     expect(uploadExists(file)).toBe(true);
+    // ... und der abgewiesene Versuch löscht ihn auch nicht (GHSA-r872-gr59-vf5w).
+    expect(fileExists(file.id)).toBe(true);
+  });
+
+  test("Manager bettet im selben Workspace keinen Anhang eines anderen Nutzers ein und löscht ihn nicht", async () => {
+    setMultiUserMode(prisma, true);
+    const owner = createUser(prisma, "default", [workspaceB.id]);
+    const manager = createUser(prisma, "manager");
+    const file = seedParsedFile({
+      workspaceId: workspaceB.id,
+      userId: owner.id,
+    });
+
+    const result = await invoke(EMBED_ROUTE, {
+      params: { slug: workspaceB.slug, fileId: String(file.id) },
+      token: manager.token,
+    });
+
+    expect(result.statusCode).toBe(500);
+    expect(Document.addDocuments).not.toHaveBeenCalled();
+    expect(uploadExists(file)).toBe(true);
+    expect(fileExists(file.id)).toBe(true);
   });
 
   test("Manager bettet seine eigene Datei im eigenen Workspace weiterhin ein", async () => {

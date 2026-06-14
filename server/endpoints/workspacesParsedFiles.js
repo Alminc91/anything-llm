@@ -114,9 +114,6 @@ function workspaceParsedFilesEndpoints(app) {
       } catch (e) {
         console.error(e.message, e);
         return response.sendStatus(500).end();
-      } finally {
-        if (!fileId) return;
-        await WorkspaceParsedFiles.delete({ id: parseInt(fileId) });
       }
     }
   );
