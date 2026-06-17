@@ -113,6 +113,16 @@ describe("require_allowlist (AK-14)", () => {
     });
   });
 
+  test("Schalter nicht gesetzt: Widget ohne Allowlist wie bisher", async () => {
+    const embed = await createEmbed(db.client, workspace);
+
+    for (const origin of [ORIGIN, "https://fremde-seite.de", null]) {
+      const result = await ask(embed, origin);
+      expect(result).toMatchObject({ passed: true, statusCode: 200 });
+      expect(result.body).toBe("data: antwort\n\n");
+    }
+  });
+
   test("Schalter gesetzt: Widget mit Allowlist wie bisher", async () => {
     process.env[SWITCH] = "true";
     const embed = await createEmbed(db.client, workspace, {
