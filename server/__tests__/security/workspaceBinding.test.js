@@ -7,6 +7,9 @@
 //   eigene Chats, auch nicht aus dem Zwischenspeicher. F1: dieselbe Prüfung
 //   für die fork-eigene Route tts-stream, die das Sitzungstoken auch als
 //   URL-Parameter annimmt (Audio-Element im Browser).
+// - AK-6 (Upstream 8eca0f59f, GHSA-p9pj-g2fw-q567): Startfragen und Bild
+//   eines Workspaces nur für dessen Mitglieder (admin und manager sehen wie
+//   bisher alle Workspaces).
 // - NAK-5: Instanzen ohne Mehrbenutzermodus (Chats mit user_id null) werden
 //   von keiner der neuen Prüfungen abgewiesen.
 //
@@ -30,6 +33,8 @@ jest.mock("../../utils/TextToSpeech", () => ({
   isTTSConfigured: jest.fn(() => true),
 }));
 
+const fs = require("fs");
+const path = require("path");
 const prisma = require("../../utils/prisma");
 const { getTTSProvider } = require("../../utils/TextToSpeech");
 const { workspaceEndpoints } = require("../../endpoints/workspaces");
@@ -45,6 +50,8 @@ const ROUTE = {
   feedback: routes["POST /workspace/:slug/chat-feedback/:chatId"],
   tts: routes["GET /workspace/:slug/tts/:chatId"],
   ttsStream: routes["GET /workspace/:slug/tts-stream/:chatId"],
+  suggested: routes["GET /workspace/:slug/suggested-messages"],
+  pfp: routes["GET /workspace/:slug/pfp"],
 };
 
 const AUDIO = Buffer.from("audio-der-antwort");
@@ -273,6 +280,102 @@ describe("tts_besitzer (AK-9)", () => {
       "Ja, dienstags.",
       expect.anything()
     );
+  });
+});
+
+describe("suggested_und_pfp (AK-6)", () => {
+  const PFP = Buffer.from("png-bild-des-workspaces");
+  const pfpDir = path.join(process.env.STORAGE_DIR, "assets/pfp");
+  const pfpFiles = [];
+  afterEach(() => {
+    for (const file of pfpFiles.splice(0))
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+  });
+
+  /** Workspace mit Startfrage und Bild (echte Datei unter assets/pfp). */
+  function seedWorkspaceWithExtras(name) {
+    workspaceCounter += 1;
+    const slug = `${name}-${workspaceCounter}`;
+    const pfpFilename = `up01a-${slug}.png`;
+    fs.mkdirSync(pfpDir, { recursive: true });
+    fs.writeFileSync(path.join(pfpDir, pfpFilename), PFP);
+    pfpFiles.push(path.join(pfpDir, pfpFilename));
+    const row = prisma.__seed("workspaces", { name, slug, pfpFilename });
+    prisma.__seed("workspace_suggested_messages", {
+      workspaceId: row.id,
+      heading: `Frage aus ${name}`,
+      message: `Startfrage ${name}`,
+      createdAt: new Date(),
+    });
+    return row;
+  }
+
+  const getSuggested = (slug, token) =>
+    invoke(ROUTE.suggested, { params: { slug }, token });
+  const getPfp = (slug, token) =>
+    invokeAudio(ROUTE.pfp, { params: { slug }, token });
+
+  test("default-Nutzer in A, nicht in B: Startfragen und Bild von B mit 404, von A unverändert", async () => {
+    setMultiUserMode(prisma, true);
+    const a = seedWorkspaceWithExtras("a");
+    const b = seedWorkspaceWithExtras("b");
+    const user = createUser(prisma, "default", [a.id]);
+
+    const foreignSuggested = await getSuggested(b.slug, user.token);
+    expect(foreignSuggested.statusCode).toBe(404);
+    expect(JSON.stringify(foreignSuggested.body ?? "")).not.toContain(
+      "Startfrage b"
+    );
+
+    const foreignPfp = await getPfp(b.slug, user.token);
+    expect(foreignPfp.statusCode).toBe(404);
+    expect(foreignPfp.audio).toBeNull();
+
+    const ownSuggested = await getSuggested(a.slug, user.token);
+    expect(ownSuggested.statusCode).toBe(200);
+    expect(ownSuggested.body).toEqual({
+      success: true,
+      suggestedMessages: [{ heading: "Frage aus a", message: "Startfrage a" }],
+    });
+
+    const ownPfp = await getPfp(a.slug, user.token);
+    expect(ownPfp.statusCode).toBe(200);
+    expect(ownPfp.audio).toEqual(PFP);
+  });
+
+  test("Bild von B auch nicht aus dem Zwischenspeicher, nachdem ein Admin es abgerufen hat", async () => {
+    setMultiUserMode(prisma, true);
+    const a = seedWorkspaceWithExtras("a");
+    const b = seedWorkspaceWithExtras("b");
+    const admin = createUser(prisma, "admin");
+    const user = createUser(prisma, "default", [a.id]);
+
+    const adminPfp = await getPfp(b.slug, admin.token);
+    expect(adminPfp.statusCode).toBe(200);
+    expect(adminPfp.audio).toEqual(PFP);
+
+    const foreignPfp = await getPfp(b.slug, user.token);
+    expect(foreignPfp.statusCode).toBe(404);
+    expect(foreignPfp.audio).toBeNull();
+  });
+
+  test("manager sieht Startfragen und Bild jedes Workspaces wie bisher", async () => {
+    setMultiUserMode(prisma, true);
+    const b = seedWorkspaceWithExtras("b");
+    const manager = createUser(prisma, "manager");
+
+    expect((await getSuggested(b.slug, manager.token)).statusCode).toBe(200);
+    expect((await getPfp(b.slug, manager.token)).audio).toEqual(PFP);
+  });
+
+  test("ohne Mehrbenutzermodus: Startfragen und Bild unverändert", async () => {
+    setMultiUserMode(prisma, false);
+    const a = seedWorkspaceWithExtras("a");
+
+    const suggested = await getSuggested(a.slug, null);
+    expect(suggested.statusCode).toBe(200);
+    expect(suggested.body.suggestedMessages).toHaveLength(1);
+    expect((await getPfp(a.slug, null)).audio).toEqual(PFP);
   });
 });
 
