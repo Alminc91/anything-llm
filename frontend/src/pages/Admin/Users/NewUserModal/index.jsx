@@ -4,6 +4,7 @@ import Admin from "@/models/admin";
 import { userFromStorage } from "@/utils/request";
 import { MessageLimitInput, RoleHintDisplay } from "..";
 import { useTranslation } from "react-i18next";
+import PasswordInput from "@/components/lib/PasswordInput";
 import {
   USERNAME_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
@@ -83,13 +84,12 @@ export default function NewUserModal({ closeModal }) {
                 >
                   Password
                 </label>
-                <input
+                <PasswordInput
                   name="password"
-                  type="text"
                   className="border-none bg-theme-settings-input-bg w-full text-white placeholder:text-theme-settings-input-placeholder text-sm rounded-lg focus:outline-primary-button active:outline-primary-button outline-none block w-full p-2.5"
                   placeholder="User's initial password"
                   required={true}
-                  autoComplete="off"
+                  autoComplete="new-password"
                   minLength={8}
                 />
                 <p className="mt-2 text-xs text-white/60">

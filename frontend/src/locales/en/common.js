@@ -75,6 +75,7 @@ const TRANSLATIONS = {
     "save-success": "Settings saved successfully.",
     "save-error": "Failed to save settings.",
     back: "Back",
+    "hold-to-show-password": "Hold to show password",
   },
   toast: {
     "workspace-updated": "Workspace updated!",

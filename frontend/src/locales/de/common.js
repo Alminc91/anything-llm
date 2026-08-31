@@ -75,6 +75,7 @@ const TRANSLATIONS = {
       "Der Benutzername muss 2-32 Zeichen lang sein, mit einem Kleinbuchstaben beginnen und darf nur Kleinbuchstaben, Zahlen, Unterstriche, Bindestriche und Punkte enthalten.",
     "save-success": "Einstellungen erfolgreich gespeichert.",
     "save-error": "Fehler beim Speichern der Einstellungen.",
+    "hold-to-show-password": "Gedrückt halten, um das Passwort anzuzeigen",
   },
   toast: {
     "workspace-updated": "Workspace aktualisiert!",

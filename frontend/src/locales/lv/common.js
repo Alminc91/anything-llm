@@ -74,6 +74,7 @@ const TRANSLATIONS = {
     "save-success": null,
     "save-error": null,
     back: null,
+    "hold-to-show-password": null,
   },
   settings: {
     title: "Instances iestatījumi",
