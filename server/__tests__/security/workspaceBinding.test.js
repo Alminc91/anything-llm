@@ -10,6 +10,8 @@
 // - AK-6 (Upstream 8eca0f59f, GHSA-p9pj-g2fw-q567): Startfragen und Bild
 //   eines Workspaces nur für dessen Mitglieder (admin und manager sehen wie
 //   bisher alle Workspaces).
+// - AK-7 (Upstream 7a8e18451): frühere Systemprompts eines Workspaces lesen
+//   nur admin und manager.
 // - NAK-5: Instanzen ohne Mehrbenutzermodus (Chats mit user_id null) werden
 //   von keiner der neuen Prüfungen abgewiesen.
 //
@@ -52,6 +54,7 @@ const ROUTE = {
   ttsStream: routes["GET /workspace/:slug/tts-stream/:chatId"],
   suggested: routes["GET /workspace/:slug/suggested-messages"],
   pfp: routes["GET /workspace/:slug/pfp"],
+  promptHistory: routes["GET /workspace/:slug/prompt-history"],
 };
 
 const AUDIO = Buffer.from("audio-der-antwort");
@@ -376,6 +379,89 @@ describe("suggested_und_pfp (AK-6)", () => {
     expect(suggested.statusCode).toBe(200);
     expect(suggested.body.suggestedMessages).toHaveLength(1);
     expect((await getPfp(a.slug, null)).audio).toEqual(PFP);
+  });
+});
+
+describe("prompt_historie (AK-7)", () => {
+  beforeEach(() => {
+    // Der Prisma-Ersatz kennt die Relation prompt_history.user nicht: der
+    // Bearbeiter wird hier wie von Prisma über modifiedBy nachgeschlagen.
+    const historyModel = prisma.prompt_history;
+    const findMany = historyModel.findMany;
+    jest
+      .spyOn(historyModel, "findMany")
+      .mockImplementation(async ({ include, ...query }) =>
+        (await findMany(query)).map((row) => ({
+          ...row,
+          ...(include?.user
+            ? {
+                user: {
+                  username:
+                    prisma.__rows("users").find((u) => u.id === row.modifiedBy)
+                      ?.username ?? null,
+                },
+              }
+            : {}),
+        }))
+      );
+  });
+
+  function seedHistory(editor) {
+    return prisma.__seed("prompt_history", {
+      workspaceId: workspace.id,
+      prompt: "Alter Systemprompt mit Kufer-Regeln",
+      modifiedBy: editor.id,
+      modifiedAt: new Date(),
+    });
+  }
+
+  const getHistory = (token) =>
+    invoke(ROUTE.promptHistory, { params: { slug: workspace.slug }, token });
+
+  test("default erhält 401 und keine Historie", async () => {
+    setMultiUserMode(prisma, true);
+    const admin = createUser(prisma, "admin");
+    const member = createUser(prisma, "default", [workspace.id]);
+    seedHistory(admin);
+
+    const result = await getHistory(member.token);
+
+    expect(result.statusCode).toBe(401);
+    expect(JSON.stringify(result.body ?? "")).not.toContain(
+      "Alter Systemprompt"
+    );
+  });
+
+  test("manager und admin erhalten die Historie samt Bearbeiter", async () => {
+    setMultiUserMode(prisma, true);
+    const admin = createUser(prisma, "admin");
+    const manager = createUser(prisma, "manager", [workspace.id]);
+    seedHistory(admin);
+
+    for (const user of [manager, admin]) {
+      const result = await getHistory(user.token);
+      expect(result.statusCode).toBe(200);
+      expect(result.body.history).toHaveLength(1);
+      expect(result.body.history[0]).toMatchObject({
+        prompt: "Alter Systemprompt mit Kufer-Regeln",
+        user: { username: "admin-1" },
+      });
+    }
+  });
+
+  test("ohne Mehrbenutzermodus: Historie unverändert lesbar", async () => {
+    setMultiUserMode(prisma, false);
+    prisma.__seed("prompt_history", {
+      workspaceId: workspace.id,
+      prompt: "Alter Systemprompt mit Kufer-Regeln",
+      modifiedBy: null,
+      modifiedAt: new Date(),
+    });
+
+    const result = await getHistory(null);
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body.history).toHaveLength(1);
   });
 });
 
