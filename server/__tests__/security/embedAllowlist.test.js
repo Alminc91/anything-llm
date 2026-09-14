@@ -8,6 +8,11 @@
 // antworten sie wie bisher jeder Seite. Der Schalter wird im Fork nirgends
 // gesetzt; er übersteht das Neuschreiben der .env (dumpENV).
 //
+// array_und_string (AK-13): Die Entwickler-API (POST /v1/embed/new und
+// POST /v1/embed/:embedUuid) nimmt allowlist_domains als Array, wie in der
+// API-Doku beschrieben, und als kommagetrennte Zeichenkette wie das
+// Formular. Bisher löschte ein Array die gespeicherte Allowlist.
+//
 // Echte Route, echte Modelle, echte SQLite-Datei
 // (helpers/sqliteTestDatabase.js); ersetzt ist nur die Chat-Antwort selbst.
 jest.mock(
@@ -45,6 +50,7 @@ const {
 const { collectRoutes, invoke } = require("../endpoints/support/routeHarness");
 const { streamChatWithForEmbed } = require("../../utils/chats/embed");
 const { embeddedEndpoints } = require("../../endpoints/embed");
+const { apiEmbedEndpoints } = require("../../endpoints/api/embed");
 const { EmbedConfig } = require("../../models/embedConfig");
 const { dumpENV } = require("../../utils/helpers/updateENV");
 
@@ -53,7 +59,9 @@ jest.setTimeout(60000);
 
 const streamChat =
   collectRoutes(embeddedEndpoints)["POST /embed/:embedId/stream-chat"];
+const apiRoutes = collectRoutes(apiEmbedEndpoints);
 const SESSION = "6f1c2a1e-3b4d-4c5e-8f60-718293a4b5c6";
+const API_KEY = "entwickler-schluessel";
 const ORIGIN = "https://www.vhs-beispiel.de";
 const SWITCH = "EMBED_REQUIRE_ALLOWLIST";
 
@@ -163,5 +171,89 @@ describe("require_allowlist (AK-14)", () => {
       allowlist_domains: "vhs-beispiel.de",
     });
     expect(console.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe("array_und_string (AK-13)", () => {
+  const STORED = JSON.stringify([
+    "https://vhs-beispiel.de",
+    "https://shop.vhs-beispiel.de",
+  ]);
+
+  beforeEach(async () => {
+    await db.client.api_keys.create({ data: { secret: API_KEY } });
+  });
+
+  async function stored(uuid) {
+    return (await db.client.embed_configs.findFirst({ where: { uuid } }))
+      .allowlist_domains;
+  }
+
+  test("Anlegen: Array und Zeichenkette ergeben dieselbe Liste", async () => {
+    const created = [];
+    for (const allowlist_domains of [
+      ["vhs-beispiel.de", "https://shop.vhs-beispiel.de"],
+      "vhs-beispiel.de,https://shop.vhs-beispiel.de",
+    ]) {
+      const result = await invoke(apiRoutes["POST /v1/embed/new"], {
+        token: API_KEY,
+        body: { workspace_slug: workspace.slug, allowlist_domains },
+      });
+      expect(result.statusCode).toBe(200);
+      expect(result.body.error).toBeNull();
+      created.push(await stored(result.body.embed.uuid));
+    }
+    expect(created).toEqual([STORED, STORED]);
+  });
+
+  test("Ändern mit Array: die Allowlist bleibt gesetzt und wirkt", async () => {
+    const embed = await createEmbed(db.client, workspace, {
+      allowlist_domains: JSON.stringify(["https://alt.vhs-beispiel.de"]),
+    });
+
+    const result = await invoke(apiRoutes["POST /v1/embed/:embedUuid"], {
+      token: API_KEY,
+      params: { embedUuid: embed.uuid },
+      body: { allowlist_domains: ["www.vhs-beispiel.de"] },
+    });
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toEqual({ success: true, error: null });
+    expect(await stored(embed.uuid)).toBe(
+      JSON.stringify(["https://www.vhs-beispiel.de"])
+    );
+    expect(await ask(embed, ORIGIN)).toMatchObject({ passed: true });
+    expect(await ask(embed, "https://fremde-seite.de")).toMatchObject({
+      passed: false,
+      statusCode: 401,
+    });
+  });
+
+  test("Ändern mit Zeichenkette: wie bisher", async () => {
+    const embed = await createEmbed(db.client, workspace);
+
+    await invoke(apiRoutes["POST /v1/embed/:embedUuid"], {
+      token: API_KEY,
+      params: { embedUuid: embed.uuid },
+      body: {
+        allowlist_domains: "vhs-beispiel.de,https://shop.vhs-beispiel.de",
+      },
+    });
+
+    expect(await stored(embed.uuid)).toBe(STORED);
+  });
+
+  test("Einträge, die keine Zeichenkette sind, fallen weg, der Rest bleibt", async () => {
+    const embed = await createEmbed(db.client, workspace);
+
+    await invoke(apiRoutes["POST /v1/embed/:embedUuid"], {
+      token: API_KEY,
+      params: { embedUuid: embed.uuid },
+      body: { allowlist_domains: ["vhs-beispiel.de", 5, null, { a: 1 }] },
+    });
+
+    expect(await stored(embed.uuid)).toBe(
+      JSON.stringify(["https://vhs-beispiel.de"])
+    );
   });
 });
