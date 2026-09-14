@@ -257,8 +257,10 @@ async function streamChatWithForEmbed(
   // gespeicherte Wahl nach der Darstellung, die das Widget mitschickt (R4:
   // In der Seite an, Chatfenster aus).
   const cardsOn = courseCardsEnabled(embed, { displayMode });
+  // Embed visitors are anonymous - never pass request-supplied identity
+  // into chatPrompt.
   const systemPrompt = embedSystemPrompt(
-    await chatPrompt(embed.workspace, username),
+    await chatPrompt(embed.workspace, null),
     { cardsOn }
   );
 
