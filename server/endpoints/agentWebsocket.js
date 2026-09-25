@@ -66,6 +66,8 @@ async function closeOnMessagesLimit(socket, agentHandler) {
 
 // Setup listener for incoming messages to relay to socket so it can be handled by agent plugin.
 function relayToSocket(message) {
+  // Binary frames arrive as a Buffer - normalize so every handler parses a string.
+  message = String(message);
   if (this.handleFeedback) return this?.handleFeedback?.(message);
   this.checkBailCommand(message);
 }

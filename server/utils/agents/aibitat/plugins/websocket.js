@@ -1,5 +1,6 @@
 const chalk = require("chalk");
 const { Telemetry } = require("../../../../models/telemetry");
+const { safeJsonParse } = require("../../../http");
 const SOCKET_TIMEOUT_MS = 300 * 1_000; // 5 mins
 
 /**
@@ -132,8 +133,8 @@ const websocket = {
             return new Promise(function (resolve) {
               let socketTimeout = null;
               socket.handleFeedback = (message) => {
-                const data = JSON.parse(message);
-                if (data.type !== "awaitingFeedback") return;
+                const data = safeJsonParse(message, null);
+                if (!data || data.type !== "awaitingFeedback") return;
                 delete socket.handleFeedback;
                 clearTimeout(socketTimeout);
                 resolve(data.feedback);
