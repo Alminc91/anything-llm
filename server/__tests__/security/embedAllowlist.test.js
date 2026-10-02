@@ -13,6 +13,12 @@
 // API-Doku beschrieben, und als kommagetrennte Zeichenkette wie das
 // Formular. Bisher löschte ein Array die gespeicherte Allowlist.
 //
+// origin_vergleich (AK-12, D4): Einträge der Allowlist werden als Origin des
+// Browsers verglichen (Schema, Host, Port; klein, ohne Pfad). Einträge mit
+// Pfad, Schrägstrich am Ende, Großbuchstaben oder Leerzeichen davor passen
+// jetzt; fremde Hosts mit gleichem Anfang und Origin "null" weiter nicht.
+// Ergänzt den Upstream-Test server/__tests__/models/embedConfig.test.js.
+//
 // Echte Route, echte Modelle, echte SQLite-Datei
 // (helpers/sqliteTestDatabase.js); ersetzt ist nur die Chat-Antwort selbst.
 jest.mock(
@@ -255,5 +261,53 @@ describe("array_und_string (AK-13)", () => {
     expect(await stored(embed.uuid)).toBe(
       JSON.stringify(["https://vhs-beispiel.de"])
     );
+  });
+});
+
+describe("origin_vergleich (AK-12)", () => {
+  const TYPED = [
+    "https://www.kunde.de/",
+    "HTTPS://Shop.Kunde.de/kurse",
+    " https://b.kunde.de",
+  ];
+  const ALLOWED = [
+    "https://www.kunde.de",
+    "https://shop.kunde.de",
+    "https://b.kunde.de",
+  ];
+  const DENIED = ["https://www.kunde.de.evil.net", "null", null];
+
+  async function expectOrigins(embed) {
+    for (const origin of ALLOWED)
+      expect([origin, await ask(embed, origin)]).toEqual([
+        origin,
+        expect.objectContaining({ passed: true, statusCode: 200 }),
+      ]);
+    for (const origin of DENIED) {
+      const result = await ask(embed, origin);
+      expect([origin, result.passed, result.statusCode]).toEqual([
+        origin,
+        false,
+        401,
+      ]);
+      expect(result.body.error).toBe("Invalid request.");
+    }
+  }
+
+  test("gespeicherte Einträge wie eingetippt", async () => {
+    const embed = await createEmbed(db.client, workspace, {
+      allowlist_domains: JSON.stringify(TYPED),
+    });
+    await expectOrigins(embed);
+  });
+
+  test("über das Formular gespeichert (kommagetrennt)", async () => {
+    const embed = await createEmbed(db.client, workspace);
+    const result = await EmbedConfig.update(embed.id, {
+      allowlist_domains: TYPED.join(","),
+    });
+    expect(result).toEqual({ success: true, error: null });
+
+    await expectOrigins(embed);
   });
 });
