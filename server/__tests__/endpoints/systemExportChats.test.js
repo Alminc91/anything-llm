@@ -263,7 +263,7 @@ describe("workspace_unveraendert (NAK-5)", () => {
         [
           "id,workspace,prompt,response,sent_at,username,rating",
           `"1","A","Frage mit ""Anführung""","Antwort zweizeilig","${String(SENT_AT)}","default-3","GOOD"`,
-          `"2","B","Frage über die API","Antwort B","${String(SENT_AT)}","API","--"`,
+          `"2","B","Frage über die API","Antwort B","${String(SENT_AT)}","API","'--"`,
         ].join("\n")
       );
     });
