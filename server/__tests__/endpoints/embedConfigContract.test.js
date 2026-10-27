@@ -57,6 +57,7 @@ jest.mock("../../utils/middleware/embedMiddleware", () => ({
     next();
   }),
   canRespond: jest.fn((_request, _response, next) => next()),
+  canAccessHistory: jest.fn((_request, _response, next) => next()),
   setConnectionMeta: jest.fn((_request, _response, next) => next()),
 }));
 jest.mock("../../models/embedConfig", () => ({
