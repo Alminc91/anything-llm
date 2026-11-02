@@ -2,7 +2,8 @@
 // UP-01a, AK-30: Schlüssel der Browser-Erweiterung (brx-…).
 //
 // Ein Schlüssel gilt nur, solange sein Besitzer existiert und nicht gesperrt
-// ist (a20744909, GHSA-7754-8jcc-2rg3).
+// ist (a20744909, GHSA-7754-8jcc-2rg3), und nur, solange er admin oder
+// manager ist: Nur diese Rollen legen Schlüssel an (101fc04ed).
 //
 // Geprüft wird gegen die echten Routen (siehe endpoints/support/routeHarness).
 jest.mock("../../utils/prisma", () =>
@@ -187,5 +188,35 @@ describe("gesperrt_oder_geloescht (a20744909)", () => {
 
     expect(result.statusCode).toBe(200);
     expect(result.body.workspaces.map((w) => w.slug)).toEqual(["kurse"]);
+  });
+});
+
+describe("herabgestuft (101fc04ed)", () => {
+  const checkKey = extensionRoutes["GET /browser-extension/check"];
+
+  test("Besitzer zu default herabgestuft: 403 auf jeder Schlüssel-Route", async () => {
+    const manager = createUser(prisma, "manager", [1]);
+    const key = seedKey(manager.id);
+    setUser(manager.id, { role: "default" });
+
+    for (const route of [listWorkspaces, checkKey]) {
+      const result = await invoke(route, { token: key });
+      expect(result.statusCode).toBe(403);
+      expect(result.body).toEqual({
+        error: "User does not have permission to use this API key.",
+      });
+    }
+  });
+
+  test("admin und manager behalten ihren Schlüssel", async () => {
+    for (const role of ["admin", "manager"]) {
+      const owner = createUser(prisma, role);
+      const key = seedKey(owner.id);
+
+      const result = await invoke(checkKey, { token: key });
+
+      expect(result.statusCode).toBe(200);
+      expect(result.body).toMatchObject({ connected: true });
+    }
   });
 });
