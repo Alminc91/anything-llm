@@ -3,7 +3,9 @@
 //
 // Ein Schlüssel gilt nur, solange sein Besitzer existiert und nicht gesperrt
 // ist (a20744909, GHSA-7754-8jcc-2rg3), und nur, solange er admin oder
-// manager ist: Nur diese Rollen legen Schlüssel an (101fc04ed).
+// manager ist: Nur diese Rollen legen Schlüssel an (101fc04ed). Die
+// Schlüsselliste liefert vom Besitzer nur id, username und role, keinen
+// Passwort-Hash (fac28d042).
 //
 // Geprüft wird gegen die echten Routen (siehe endpoints/support/routeHarness).
 jest.mock("../../utils/prisma", () =>
@@ -218,5 +220,55 @@ describe("herabgestuft (101fc04ed)", () => {
       expect(result.statusCode).toBe(200);
       expect(result.body).toMatchObject({ connected: true });
     }
+  });
+});
+
+describe("schluesselliste (fac28d042)", () => {
+  const listKeys = extensionRoutes["GET /browser-extension/api-keys"];
+
+  function withSecrets(userId) {
+    setUser(userId, {
+      password: "$2b$10$geheimer.hash",
+      web_push_subscription_config: '{"endpoint":"https://push.example"}',
+      seen_recovery_codes: true,
+    });
+  }
+
+  test("admin: alle Schlüssel, vom Besitzer nur id, username, role", async () => {
+    const admin = createUser(prisma, "admin");
+    const manager = createUser(prisma, "manager");
+    withSecrets(admin.id);
+    withSecrets(manager.id);
+    seedKey(admin.id);
+    seedKey(manager.id);
+
+    const result = await invoke(listKeys, { token: admin.token });
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body.success).toBe(true);
+    expect(result.body.apiKeys.map((key) => key.user)).toEqual([
+      { id: admin.id, username: `admin-${admin.id}`, role: "admin" },
+      { id: manager.id, username: `manager-${manager.id}`, role: "manager" },
+    ]);
+    expect(JSON.stringify(result.body)).not.toContain("geheimer.hash");
+    expect(JSON.stringify(result.body)).not.toContain("push.example");
+  });
+
+  test("manager: nur eigene Schlüssel, ebenfalls ohne Hash", async () => {
+    const admin = createUser(prisma, "admin");
+    const manager = createUser(prisma, "manager");
+    withSecrets(manager.id);
+    seedKey(admin.id);
+    const own = seedKey(manager.id);
+
+    const result = await invoke(listKeys, { token: manager.token });
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body.apiKeys.map((key) => key.key)).toEqual([own]);
+    expect(result.body.apiKeys[0].user).toEqual({
+      id: manager.id,
+      username: `manager-${manager.id}`,
+      role: "manager",
+    });
   });
 });
