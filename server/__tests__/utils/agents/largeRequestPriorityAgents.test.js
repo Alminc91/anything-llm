@@ -16,6 +16,7 @@ const LiteLLMProvider = require("../../../utils/agents/aibitat/providers/litellm
 const {
   summarizeContent,
 } = require("../../../utils/agents/aibitat/utils/summarize");
+const { expectSentBody } = require("../../helpers/largeRequestPriorityBody");
 
 const PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
 const ENV_KEYS = [
@@ -42,17 +43,19 @@ const SMALL = [{ role: "user", content: "Wann beginnt der Kurs?" }];
 const LARGE = [{ role: "user", content: text(60_001) }];
 const EXACT = [{ role: "user", content: text(60_000) }];
 
+/** Gemockter create; `reply` ist ein Text oder eine Funktion des Bodys. */
 function mockCreate(reply = "Am Montag.") {
   return jest.fn((body) => {
+    const content = typeof reply === "function" ? reply(body) : reply;
     if (body.stream)
       return Promise.resolve({
         [Symbol.asyncIterator]: async function* () {
-          yield { choices: [{ delta: { content: reply } }] };
+          yield { choices: [{ delta: { content } }] };
           yield { choices: [{ delta: {}, finish_reason: "stop" }] };
         },
       });
     return Promise.resolve({
-      choices: [{ message: { content: reply }, finish_reason: "stop" }],
+      choices: [{ message: { content }, finish_reason: "stop" }],
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     });
   });
@@ -82,6 +85,25 @@ async function agentBodies(makeProvider, messages) {
 
 const makeGeneric = () => new GenericOpenAiProvider({ model: "Chat1" });
 const makeLite = () => new LiteLLMProvider({ model: "Chat1" });
+
+/**
+ * Body, den ChatOpenAI am Stand vor der Änderung für `provider` sendet
+ * (Konfiguration aus LangChainChatModel, temperature 0, ohne Streaming;
+ * mit ff80fa5b2 gegengeprüft). litellm schickt kein max_tokens.
+ */
+function langChainBodyBefore(provider, content) {
+  return {
+    model: "Chat1",
+    temperature: 0,
+    top_p: 1,
+    frequency_penalty: 0,
+    presence_penalty: 0,
+    ...(provider === "generic-openai" && { max_tokens: 1024 }),
+    n: 1,
+    stream: false,
+    messages: [{ role: "user", content }],
+  };
+}
 
 /** LangChain-Modell mit gemocktem Client (ersetzt nur den openai-Client). */
 function langChainModel(provider, config = {}) {
@@ -166,11 +188,7 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
 
   test("D6: Stream ohne max_tokens und kleine Eingabe: kein priority", async () => {
     const { stream } = await agentBodies(makeGeneric, SMALL);
-    expect(stream).toEqual({
-      model: "Chat1",
-      stream: true,
-      messages: expect.any(Array),
-    });
+    expectSentBody(stream, { model: "Chat1", stream: true, messages: SMALL });
   });
 
   test("D6: Stream ohne max_tokens und genau 60.000 Zeichen: kein priority", async () => {
@@ -181,10 +199,10 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
 
   test("D6: Stream ohne max_tokens und große Eingabe: priority", async () => {
     const { stream } = await agentBodies(makeGeneric, LARGE);
-    expect(stream).toEqual({
+    expectSentBody(stream, {
       model: "Chat1",
       stream: true,
-      messages: expect.any(Array),
+      messages: LARGE,
       priority: 10,
     });
   });
@@ -194,15 +212,8 @@ describe("AK-4b: Agenten-Provider litellm (ohne max_tokens, D6)", () => {
   test("kleine Eingabe: Chat und Stream ohne priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     const { chat, stream } = await agentBodies(makeLite, SMALL);
-    expect(chat).toEqual({
-      model: "Chat1",
-      messages: expect.any(Array),
-    });
-    expect(stream).toEqual({
-      model: "Chat1",
-      stream: true,
-      messages: expect.any(Array),
-    });
+    expectSentBody(chat, { model: "Chat1", messages: SMALL });
+    expectSentBody(stream, { model: "Chat1", stream: true, messages: SMALL });
   });
 
   test("genau 60.000 Zeichen: Chat und Stream ohne priority", async () => {
@@ -215,15 +226,11 @@ describe("AK-4b: Agenten-Provider litellm (ohne max_tokens, D6)", () => {
   test("große Eingabe: Chat und Stream mit priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     const { chat, stream } = await agentBodies(makeLite, LARGE);
-    expect(chat).toEqual({
-      model: "Chat1",
-      messages: expect.any(Array),
-      priority: 10,
-    });
-    expect(stream).toEqual({
+    expectSentBody(chat, { model: "Chat1", messages: LARGE, priority: 10 });
+    expectSentBody(stream, {
       model: "Chat1",
       stream: true,
-      messages: expect.any(Array),
+      messages: LARGE,
       priority: 10,
     });
   });
@@ -290,6 +297,27 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
     expect(body.priority).toBe(10);
   });
 
+  test("L1: Regel je Aufruf auf derselben Instanz (klein, groß, genau 60.000, groß)", async () => {
+    const { model, create } = langChainModel("generic-openai");
+    for (const chars of [10, 60_001, 60_000, 70_000])
+      await model.invoke(text(chars));
+    const bodies = create.mock.calls.map(([body]) => body);
+    expect(bodies).toHaveLength(4);
+    expectSentBody(bodies[0], langChainBodyBefore("generic-openai", text(10)));
+    expectSentBody(bodies[1], {
+      ...langChainBodyBefore("generic-openai", text(60_001)),
+      priority: 10,
+    });
+    expectSentBody(
+      bodies[2],
+      langChainBodyBefore("generic-openai", text(60_000))
+    );
+    expectSentBody(bodies[3], {
+      ...langChainBodyBefore("generic-openai", text(70_000)),
+      priority: 10,
+    });
+  });
+
   test("NAK-4: anderer LangChain-Provider (localai) schickt kein priority", async () => {
     process.env.LOCAL_AI_BASE_PATH = "http://localai.invalid/v1";
     try {
@@ -304,12 +332,16 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
 
 describe("AK-4: LangChain-Weg über summarize.js", () => {
   /** summarizeContent mit gemocktem Client; liefert alle gesendeten Bodies. */
-  async function summarize(provider, content, { numTokens } = {}) {
+  async function summarize(
+    provider,
+    content,
+    { numTokens, reply = "Zusammenfassung." } = {}
+  ) {
     const original = Provider.LangChainChatModel;
     const creates = [];
     jest.spyOn(Provider, "LangChainChatModel").mockImplementation((...args) => {
       const model = original.apply(Provider, args);
-      const create = mockCreate("Zusammenfassung.");
+      const create = mockCreate(reply);
       model.client = { chat: { completions: { create } } };
       creates.push(create);
       return model;
@@ -351,15 +383,37 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
     expect(bodies[0]).not.toHaveProperty("priority");
   });
 
-  test("generic-openai, map_reduce mit mehreren Aufrufen: Regel je Aufruf", async () => {
+  test("L1: generic-openai, map_reduce mit max_tokens 1024: nur der große Teilaufruf mit priority", async () => {
     process.env[PRIORITY_ENV] = "10";
-    process.env.GENERIC_OPEN_AI_MAX_TOKENS = "4096";
+    // 27.000 Zeichen ergeben drei Stücke von höchstens 10.000 Zeichen: die
+    // drei Teilaufrufe bleiben klein. Jede Teilzusammenfassung hat 25.000
+    // Zeichen, deshalb ist der abschließende Aufruf mit allen dreien größer
+    // als 60.000 Zeichen. max_tokens 1024 gibt nirgends den Ausschlag.
     const bodies = await summarize(
       "generic-openai",
-      "Absatz.\n\n".repeat(3000)
+      "Absatz.\n\n".repeat(3000),
+      {
+        // Der ganze Text passt nicht in einen Aufruf, die Teilzusammenfassungen schon
+        numTokens: (t) => (String(t).includes("Absatz.") ? 1_000_000 : 0),
+        reply: (body) =>
+          JSON.stringify(body.messages).includes("Absatz.")
+            ? text(25_000)
+            : "Zusammenfassung.",
+      }
     );
-    expect(bodies.length).toBeGreaterThan(1);
-    for (const body of bodies) expect(body.priority).toBe(10);
+    const chars = (body) =>
+      body.messages.reduce((sum, { content }) => sum + content.length, 0);
+    expect(bodies).toHaveLength(4);
+    for (const body of bodies) expect(body.max_tokens).toBe(1024);
+    const small = bodies.slice(0, 3);
+    const large = bodies[3];
+    for (const body of small) {
+      expect(chars(body)).toBeLessThanOrEqual(60_000);
+      expect(body).not.toHaveProperty("priority");
+    }
+    expect(chars(large)).toBeGreaterThan(60_000);
+    expect(large.priority).toBe(10);
+    expect(Object.keys(large).at(-1)).toBe("priority");
   });
 
   test("AK-4b: litellm, kleine Eingabe ohne max_tokens: kein priority", async () => {
@@ -404,25 +458,37 @@ describe("NAK-1: ohne gültigen Wert kein priority (Agenten und LangChain)", () 
     ["-1001", "-1001"],
   ])("%s", async (_l, value) => {
     if (value !== undefined) process.env[PRIORITY_ENV] = value;
+    // generic-openai: Eingabe groß und GENERIC_OPEN_AI_MAX_TOKENS 8192, je
+    // für sich genug für priority. Erwartet ist der Body wie vor der Änderung.
+    process.env.GENERIC_OPEN_AI_MAX_TOKENS = "8192";
     const generic = await agentBodies(makeGeneric, LARGE);
-    expect(generic.chat).toEqual({
+    expectSentBody(generic.chat, {
       model: "Chat1",
       temperature: 0,
-      messages: expect.any(Array),
-      max_tokens: 1024,
+      messages: LARGE,
+      max_tokens: 8192,
     });
-    expect(generic.stream).toEqual({
+    expectSentBody(generic.stream, {
       model: "Chat1",
       stream: true,
-      messages: expect.any(Array),
+      messages: LARGE,
     });
     const lite = await agentBodies(makeLite, LARGE);
-    expect(lite.chat).not.toHaveProperty("priority");
-    expect(lite.stream).not.toHaveProperty("priority");
+    expectSentBody(lite.chat, { model: "Chat1", messages: LARGE });
+    expectSentBody(lite.stream, {
+      model: "Chat1",
+      stream: true,
+      messages: LARGE,
+    });
+    process.env.GENERIC_OPEN_AI_MAX_TOKENS = "1024";
     for (const provider of ["generic-openai", "litellm"]) {
       const { model, create } = langChainModel(provider);
       await model.invoke(text(60_001));
-      expect(create.mock.calls[0][0]).not.toHaveProperty("priority");
+      expect(create).toHaveBeenCalledTimes(1);
+      expectSentBody(
+        create.mock.calls[0][0],
+        langChainBodyBefore(provider, text(60_001))
+      );
     }
   });
 });
