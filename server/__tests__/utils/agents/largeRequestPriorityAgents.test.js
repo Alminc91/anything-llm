@@ -16,7 +16,11 @@ const LiteLLMProvider = require("../../../utils/agents/aibitat/providers/litellm
 const {
   summarizeContent,
 } = require("../../../utils/agents/aibitat/utils/summarize");
-const { expectSentBody } = require("../../helpers/largeRequestPriorityBody");
+const {
+  expectSentBody,
+  INPUT_LIMIT: LIMIT,
+  formatChars,
+} = require("../../helpers/largeRequestPriorityBody");
 
 const PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
 const ENV_KEYS = [
@@ -40,8 +44,13 @@ function text(chars) {
 }
 
 const SMALL = [{ role: "user", content: "Wann beginnt der Kurs?" }];
-const LARGE = [{ role: "user", content: text(60_001) }];
-const EXACT = [{ role: "user", content: text(60_000) }];
+const LARGE = [{ role: "user", content: text(LIMIT + 1) }];
+const EXACT = [{ role: "user", content: text(LIMIT) }];
+// Absätze mit mehr Zeichen als die Grenze (für summarize in einem Aufruf)
+const PARAGRAPH = "Absatz.\n\n";
+const LARGE_PARAGRAPHS = PARAGRAPH.repeat(
+  Math.ceil((LIMIT + 1) / PARAGRAPH.length)
+);
 
 /** Gemockter create; `reply` ist ein Text oder eine Funktion des Bodys. */
 function mockCreate(reply = "Am Montag.") {
@@ -170,7 +179,7 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
     expect(chat.max_tokens).toBe(1024);
   });
 
-  test("Chat mit genau 60.000 Zeichen: kein priority", async () => {
+  test(`Chat mit genau ${formatChars(LIMIT)} Zeichen: kein priority`, async () => {
     const { chat } = await agentBodies(makeGeneric, EXACT);
     expect(chat).not.toHaveProperty("priority");
   });
@@ -191,7 +200,7 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
     expectSentBody(stream, { model: "Chat1", stream: true, messages: SMALL });
   });
 
-  test("D6: Stream ohne max_tokens und genau 60.000 Zeichen: kein priority", async () => {
+  test(`D6: Stream ohne max_tokens und genau ${formatChars(LIMIT)} Zeichen: kein priority`, async () => {
     const { stream } = await agentBodies(makeGeneric, EXACT);
     expect(stream).not.toHaveProperty("max_tokens");
     expect(stream).not.toHaveProperty("priority");
@@ -216,7 +225,7 @@ describe("AK-4b: Agenten-Provider litellm (ohne max_tokens, D6)", () => {
     expectSentBody(stream, { model: "Chat1", stream: true, messages: SMALL });
   });
 
-  test("genau 60.000 Zeichen: Chat und Stream ohne priority", async () => {
+  test(`genau ${formatChars(LIMIT)} Zeichen: Chat und Stream ohne priority`, async () => {
     process.env[PRIORITY_ENV] = "10";
     const { chat, stream } = await agentBodies(makeLite, EXACT);
     expect(chat).not.toHaveProperty("priority");
@@ -250,15 +259,15 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
 
   test("generic-openai mit großer Eingabe: priority, max_tokens 1024", async () => {
     const { model, create } = langChainModel("generic-openai");
-    await model.invoke(text(60_001));
+    await model.invoke(text(LIMIT + 1));
     const body = create.mock.calls[0][0];
     expect(body.max_tokens).toBe(1024);
     expect(body.priority).toBe(10);
   });
 
-  test("generic-openai mit genau 60.000 Zeichen und max_tokens 1024: kein priority", async () => {
+  test(`generic-openai mit genau ${formatChars(LIMIT)} Zeichen und max_tokens 1024: kein priority`, async () => {
     const { model, create } = langChainModel("generic-openai");
-    await model.invoke(text(60_000));
+    await model.invoke(text(LIMIT));
     const body = create.mock.calls[0][0];
     expect(body.max_tokens).toBe(1024);
     expect(body).not.toHaveProperty("priority");
@@ -281,7 +290,7 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
 
   test("AK-4b: litellm ohne max_tokens und große Eingabe: priority", async () => {
     const { model, create } = langChainModel("litellm");
-    await model.invoke(text(60_001));
+    await model.invoke(text(LIMIT + 1));
     const body = create.mock.calls[0][0];
     expect(body.max_tokens).toBeUndefined();
     expect(body.priority).toBe(10);
@@ -291,29 +300,29 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
     const { model, create } = langChainModel("generic-openai", {
       streaming: true,
     });
-    await model.invoke(text(60_001));
+    await model.invoke(text(LIMIT + 1));
     const body = create.mock.calls[0][0];
     expect(body.stream).toBe(true);
     expect(body.priority).toBe(10);
   });
 
-  test("L1: Regel je Aufruf auf derselben Instanz (klein, groß, genau 60.000, groß)", async () => {
+  test(`L1: Regel je Aufruf auf derselben Instanz (klein, groß, genau ${formatChars(LIMIT)}, groß)`, async () => {
     const { model, create } = langChainModel("generic-openai");
-    for (const chars of [10, 60_001, 60_000, 70_000])
+    for (const chars of [10, LIMIT + 1, LIMIT, LIMIT + 10_000])
       await model.invoke(text(chars));
     const bodies = create.mock.calls.map(([body]) => body);
     expect(bodies).toHaveLength(4);
     expectSentBody(bodies[0], langChainBodyBefore("generic-openai", text(10)));
     expectSentBody(bodies[1], {
-      ...langChainBodyBefore("generic-openai", text(60_001)),
+      ...langChainBodyBefore("generic-openai", text(LIMIT + 1)),
       priority: 10,
     });
     expectSentBody(
       bodies[2],
-      langChainBodyBefore("generic-openai", text(60_000))
+      langChainBodyBefore("generic-openai", text(LIMIT))
     );
     expectSentBody(bodies[3], {
-      ...langChainBodyBefore("generic-openai", text(70_000)),
+      ...langChainBodyBefore("generic-openai", text(LIMIT + 10_000)),
       priority: 10,
     });
   });
@@ -322,7 +331,7 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
     process.env.LOCAL_AI_BASE_PATH = "http://localai.invalid/v1";
     try {
       const { model, create } = langChainModel("localai");
-      await model.invoke(text(60_001));
+      await model.invoke(text(LIMIT + 1));
       expect(create.mock.calls[0][0]).not.toHaveProperty("priority");
     } finally {
       delete process.env.LOCAL_AI_BASE_PATH;
@@ -364,13 +373,9 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
   test("generic-openai, große Eingabe in einem Aufruf: priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     // Token-Zählung meldet „passt“: map_reduce schickt alles in einem Aufruf
-    const bodies = await summarize(
-      "generic-openai",
-      "Absatz.\n\n".repeat(7000),
-      {
-        numTokens: () => 0,
-      }
-    );
+    const bodies = await summarize("generic-openai", LARGE_PARAGRAPHS, {
+      numTokens: () => 0,
+    });
     expect(bodies).toHaveLength(1);
     expect(bodies[0].max_tokens).toBe(1024);
     expect(bodies[0].priority).toBe(10);
@@ -386,9 +391,10 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
   test("L1: generic-openai, map_reduce mit max_tokens 1024: nur der große Teilaufruf mit priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     // 27.000 Zeichen ergeben drei Stücke von höchstens 10.000 Zeichen: die
-    // drei Teilaufrufe bleiben klein. Jede Teilzusammenfassung hat 25.000
-    // Zeichen, deshalb ist der abschließende Aufruf mit allen dreien größer
-    // als 60.000 Zeichen. max_tokens 1024 gibt nirgends den Ausschlag.
+    // drei Teilaufrufe bleiben klein. Jede Teilzusammenfassung hat die halbe
+    // Grenze an Zeichen (bei 50.000 also 25.000), deshalb ist der
+    // abschließende Aufruf mit allen dreien größer als die Grenze.
+    // max_tokens 1024 gibt nirgends den Ausschlag.
     const bodies = await summarize(
       "generic-openai",
       "Absatz.\n\n".repeat(3000),
@@ -397,7 +403,7 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
         numTokens: (t) => (String(t).includes("Absatz.") ? 1_000_000 : 0),
         reply: (body) =>
           JSON.stringify(body.messages).includes("Absatz.")
-            ? text(25_000)
+            ? text(Math.ceil(LIMIT / 2))
             : "Zusammenfassung.",
       }
     );
@@ -408,10 +414,10 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
     const small = bodies.slice(0, 3);
     const large = bodies[3];
     for (const body of small) {
-      expect(chars(body)).toBeLessThanOrEqual(60_000);
+      expect(chars(body)).toBeLessThanOrEqual(LIMIT);
       expect(body).not.toHaveProperty("priority");
     }
-    expect(chars(large)).toBeGreaterThan(60_000);
+    expect(chars(large)).toBeGreaterThan(LIMIT);
     expect(large.priority).toBe(10);
     expect(Object.keys(large).at(-1)).toBe("priority");
   });
@@ -426,7 +432,7 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
 
   test("AK-4b: litellm, große Eingabe in einem Aufruf: priority", async () => {
     process.env[PRIORITY_ENV] = "10";
-    const bodies = await summarize("litellm", "Absatz.\n\n".repeat(7000), {
+    const bodies = await summarize("litellm", LARGE_PARAGRAPHS, {
       numTokens: () => 0,
     });
     expect(bodies).toHaveLength(1);
@@ -435,13 +441,9 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
   });
 
   test("NAK-1: ohne Variable kein priority", async () => {
-    const bodies = await summarize(
-      "generic-openai",
-      "Absatz.\n\n".repeat(7000),
-      {
-        numTokens: () => 0,
-      }
-    );
+    const bodies = await summarize("generic-openai", LARGE_PARAGRAPHS, {
+      numTokens: () => 0,
+    });
     expect(bodies[0]).not.toHaveProperty("priority");
   });
 });
@@ -483,11 +485,11 @@ describe("NAK-1: ohne gültigen Wert kein priority (Agenten und LangChain)", () 
     process.env.GENERIC_OPEN_AI_MAX_TOKENS = "1024";
     for (const provider of ["generic-openai", "litellm"]) {
       const { model, create } = langChainModel(provider);
-      await model.invoke(text(60_001));
+      await model.invoke(text(LIMIT + 1));
       expect(create).toHaveBeenCalledTimes(1);
       expectSentBody(
         create.mock.calls[0][0],
-        langChainBodyBefore(provider, text(60_001))
+        langChainBodyBefore(provider, text(LIMIT + 1))
       );
     }
   });

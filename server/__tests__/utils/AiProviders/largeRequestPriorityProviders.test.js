@@ -11,7 +11,11 @@ jest.mock("../../../utils/AiProviders/modelMap", () => ({
   MODEL_MAP: { get: () => 128_000 },
 }));
 
-const { expectSentBody } = require("../../helpers/largeRequestPriorityBody");
+const {
+  expectSentBody,
+  INPUT_LIMIT: LIMIT,
+  formatChars,
+} = require("../../helpers/largeRequestPriorityBody");
 
 const PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
 const ENV_KEYS = [
@@ -119,10 +123,10 @@ afterEach(() => {
 });
 
 describe("GenericOpenAiLLM", () => {
-  describe("AK-1: große Eingabe (über 60.000 Zeichen) bei max_tokens 1024", () => {
-    test("60.001 Zeichen: priority 10 als Zahl in beiden Aufrufen", async () => {
+  describe(`AK-1: große Eingabe (über ${formatChars(LIMIT)} Zeichen) bei max_tokens 1024`, () => {
+    test(`${formatChars(LIMIT + 1)} Zeichen: priority 10 als Zahl in beiden Aufrufen`, async () => {
       process.env[PRIORITY_ENV] = "10";
-      const messages = messagesWithChars(60_001);
+      const messages = messagesWithChars(LIMIT + 1);
       const { sync, stream } = await sentBodies(makeGeneric, messages, {
         temperature: 0.3,
         max_tokens: 1024,
@@ -150,9 +154,9 @@ describe("GenericOpenAiLLM", () => {
       ]);
     });
 
-    test("genau 60.000 Zeichen: kein priority-Schlüssel", async () => {
+    test(`genau ${formatChars(LIMIT)} Zeichen: kein priority-Schlüssel`, async () => {
       process.env[PRIORITY_ENV] = "10";
-      const messages = messagesWithChars(60_000);
+      const messages = messagesWithChars(LIMIT);
       const { sync, stream } = await sentBodies(makeGeneric, messages, {
         temperature: 0.3,
         max_tokens: 1024,
@@ -225,10 +229,10 @@ describe("GenericOpenAiLLM", () => {
         content: [{ type: "text", text: text(chars) }, image],
       },
     ];
-    const small = await sentBodies(makeGeneric, withText(60_000));
+    const small = await sentBodies(makeGeneric, withText(LIMIT));
     expect(small.sync).not.toHaveProperty("priority");
     expect(small.stream).not.toHaveProperty("priority");
-    const large = await sentBodies(makeGeneric, withText(60_001));
+    const large = await sentBodies(makeGeneric, withText(LIMIT + 1));
     expect(large.sync.priority).toBe(10);
     expect(large.stream.priority).toBe(10);
   });
@@ -284,11 +288,11 @@ describe("LiteLLM (AK-4b)", () => {
     });
   });
 
-  test("genau 60.000 Zeichen: kein priority", async () => {
+  test(`genau ${formatChars(LIMIT)} Zeichen: kein priority`, async () => {
     process.env[PRIORITY_ENV] = "10";
     const { sync, stream } = await sentBodies(
       makeLiteLLM,
-      messagesWithChars(60_000)
+      messagesWithChars(LIMIT)
     );
     expect(sync).not.toHaveProperty("priority");
     expect(stream).not.toHaveProperty("priority");
@@ -296,7 +300,7 @@ describe("LiteLLM (AK-4b)", () => {
 
   test("große Eingabe: priority in beiden Aufrufen", async () => {
     process.env[PRIORITY_ENV] = "7";
-    const messages = messagesWithChars(60_001);
+    const messages = messagesWithChars(LIMIT + 1);
     const { sync, stream } = await sentBodies(makeLiteLLM, messages);
     expectSentBody(sync, {
       model: "Chat1",
@@ -338,7 +342,7 @@ describe("NAK-1: ohne gültigen Wert ist der Body wie vor der Änderung", () => 
   ])("%s: Body bei großer Anfrage wie vor der Änderung", async (_l, value) => {
     if (value !== undefined) process.env[PRIORITY_ENV] = value;
     // Eingabe und max_tokens wären je für sich groß genug für priority.
-    const messages = messagesWithChars(60_001);
+    const messages = messagesWithChars(LIMIT + 1);
     const generic = await sentBodies(makeGeneric, messages, {
       temperature: 0.3,
       max_tokens: 8192,
@@ -396,7 +400,7 @@ describe("NAK-4: andere Provider schicken auch bei großer Anfrage kein priority
       )
     );
     llm.openai = { responses: { create } };
-    const messages = messagesWithChars(60_001);
+    const messages = messagesWithChars(LIMIT + 1);
     await llm.getChatCompletion(messages, { temperature: 0.2 });
     await llm.streamGetChatCompletion(messages, { temperature: 0.2 });
     expect(create).toHaveBeenCalledTimes(2);
@@ -416,7 +420,7 @@ describe("NAK-4: andere Provider schicken auch bei großer Anfrage kein priority
     cache.mockRestore();
     const create = mockCreate();
     llm.lmstudio = { chat: { completions: { create } } };
-    const messages = messagesWithChars(60_001);
+    const messages = messagesWithChars(LIMIT + 1);
     await llm.getChatCompletion(messages, { temperature: 0.2 });
     await llm.streamGetChatCompletion(messages, { temperature: 0.2 });
     expect(create).toHaveBeenCalledTimes(2);
@@ -428,7 +432,7 @@ describe("NAK-4: andere Provider schicken auch bei großer Anfrage kein priority
 test("NAK-5: Nachrichten unverändert (gleiche Referenz, gleicher Inhalt)", async () => {
   process.env[PRIORITY_ENV] = "10";
   const messages = [
-    { role: "system", content: text(60_001) },
+    { role: "system", content: text(LIMIT + 1) },
     {
       role: "user",
       content: [

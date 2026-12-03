@@ -5,7 +5,8 @@
 // und echtem Filter-Normalizer (KIE-480); nur der openai-Client, Datenbank
 // und Vektorsuche sind gemockt. Flottenwerte: max_tokens 1024. Kleine
 // Eingabe: kein priority bei Antwort, Rewrite und Filter; großer Kontext
-// (über 60.000 Zeichen): die Antwort schickt priority 10.
+// (über der Eingabegrenze, derzeit 50.000 Zeichen): die Antwort schickt
+// priority 10.
 // (Test-Gerüst wie genericOpenAiThinkingCallers.test.js)
 
 jest.mock("../../../utils/AiProviders/modelMap", () => ({
@@ -66,7 +67,14 @@ const {
   GenericOpenAiLLM,
 } = require("../../../utils/AiProviders/genericOpenAi");
 
+const {
+  INPUT_LIMIT: LIMIT,
+  formatChars,
+} = require("../../helpers/largeRequestPriorityBody");
+
 const PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
+// Kontext mit 1.000 Zeichen über der Eingabegrenze
+const LARGE_CONTEXT = LIMIT + 1_000;
 const ENV_KEYS = [
   PRIORITY_ENV,
   "GENERIC_OPEN_AI_BASE_PATH",
@@ -233,9 +241,9 @@ describe("AK-5: Widget-Pfad mit Flottenwerten (max_tokens 1024)", () => {
     expect(run.text).toBe(REPLY);
   });
 
-  test("großer Kontext (über 60.000 Zeichen): die Antwort schickt priority 10", async () => {
+  test(`großer Kontext (über ${formatChars(LIMIT)} Zeichen): die Antwort schickt priority 10`, async () => {
     process.env[PRIORITY_ENV] = "10";
-    const run = await runEmbedChat({ contextChars: 61_000 });
+    const run = await runEmbedChat({ contextChars: LARGE_CONTEXT });
     const [answer] = run.answer;
     expect(answer.max_tokens).toBe(1024);
     expect(answer.priority).toBe(10);
@@ -249,7 +257,7 @@ describe("AK-5: Widget-Pfad mit Flottenwerten (max_tokens 1024)", () => {
   test("Streaming aus: großer Kontext, Antwort über getChatCompletion mit priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     process.env.GENERIC_OPENAI_STREAMING_DISABLED = "true";
-    const run = await runEmbedChat({ contextChars: 61_000 });
+    const run = await runEmbedChat({ contextChars: LARGE_CONTEXT });
     const answers = run.all.filter(
       (b) => b.temperature !== 0 && b.temperature !== 0.1
     );
@@ -258,7 +266,7 @@ describe("AK-5: Widget-Pfad mit Flottenwerten (max_tokens 1024)", () => {
   });
 
   test("NAK-1: ohne Variable auch bei großem Kontext kein priority", async () => {
-    const run = await runEmbedChat({ contextChars: 61_000 });
+    const run = await runEmbedChat({ contextChars: LARGE_CONTEXT });
     for (const body of run.all) expect(body).not.toHaveProperty("priority");
     expect(run.text).toBe(REPLY);
   });

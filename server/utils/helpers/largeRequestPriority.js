@@ -30,8 +30,11 @@
  */
 
 const LARGE_REQUEST_PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
-// Faustwert des KI-RZ: etwa 16k Token Eingabe, grob 60.000 Zeichen (D3).
-const LARGE_REQUEST_MAX_INPUT_CHARS = 60_000;
+// Eingabegrenze für etwa 16k Token (D10): Messung auf entwicklung am
+// 03.12.2026, deutsche Kurstexte haben 3,15 bis 3,40 Zeichen je Gemma-Token.
+// 16k Token sind also etwa 50.000 bis 54.000 Zeichen; der Faustwert des
+// KI-RZ (60.000 Zeichen, D3) läge bei etwa 19k Token.
+const LARGE_REQUEST_MAX_INPUT_CHARS = 50_000;
 // Ausgabegrenze des KI-RZ: max_tokens über etwa 1500 gilt als groß.
 const LARGE_REQUEST_MAX_TOKENS = 1500;
 const PRIORITY_MIN = -1000;

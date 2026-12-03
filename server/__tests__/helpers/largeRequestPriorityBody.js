@@ -20,4 +20,15 @@ function expectSentBody(actual, expected) {
   expect(JSON.stringify(actual)).toBe(JSON.stringify(expected));
 }
 
-module.exports = { expectSentBody };
+// Eingabegrenze der Regel „groß“ aus dem Helfer: Die Tests leiten ihre
+// Zeichenzahlen daraus ab, eine neue Grenze braucht nur eine Änderung dort.
+const {
+  LARGE_REQUEST_MAX_INPUT_CHARS: INPUT_LIMIT,
+} = require("../../utils/helpers/largeRequestPriority");
+
+/** Zahl in deutscher Schreibweise für Testtitel, z. B. 50000 als „50.000“. */
+function formatChars(chars) {
+  return chars.toLocaleString("de-DE");
+}
+
+module.exports = { expectSentBody, INPUT_LIMIT, formatChars };
