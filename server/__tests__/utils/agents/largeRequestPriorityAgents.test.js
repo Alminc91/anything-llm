@@ -392,7 +392,7 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
     process.env[PRIORITY_ENV] = "10";
     // 27.000 Zeichen ergeben drei Stücke von höchstens 10.000 Zeichen: die
     // drei Teilaufrufe bleiben klein. Jede Teilzusammenfassung hat die halbe
-    // Grenze an Zeichen (bei 50.000 also 25.000), deshalb ist der
+    // Grenze an Zeichen (bei 48.000 also 24.000), deshalb ist der
     // abschließende Aufruf mit allen dreien größer als die Grenze.
     // max_tokens 1024 gibt nirgends den Ausschlag.
     const bodies = await summarize(

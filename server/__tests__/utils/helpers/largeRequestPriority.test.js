@@ -52,8 +52,9 @@ afterEach(() => {
 describe("Konstanten der Regel „groß“ (HC3)", () => {
   test("Grenzen als benannte Konstanten", () => {
     const helper = loadHelper();
-    // D10 (03.12.2026): 50.000 statt 60.000 Zeichen, gemessen etwa 15k Token.
-    expect(helper.LARGE_REQUEST_MAX_INPUT_CHARS).toBe(50_000);
+    // D10b (03.12.2026): 48.000 Zeichen (vorher 60.000, dann 50.000),
+    // Kurstext gemessen etwa 15,2k Token.
+    expect(helper.LARGE_REQUEST_MAX_INPUT_CHARS).toBe(48_000);
     expect(helper.LARGE_REQUEST_MAX_TOKENS).toBe(1500);
     expect(helper.LARGE_REQUEST_PRIORITY_ENV).toBe(ENV);
   });
@@ -62,10 +63,10 @@ describe("Konstanten der Regel „groß“ (HC3)", () => {
 describe("isLargeRequest: Regel „groß“ (HC3)", () => {
   // Grenzfall aus AK-1 mit festen Zahlen; alle anderen Tests leiten ihre
   // Werte aus LARGE_REQUEST_MAX_INPUT_CHARS ab.
-  test("AK-1: genau 50.000 Zeichen nicht groß, 50.001 groß", () => {
+  test("AK-1: genau 48.000 Zeichen nicht groß, 48.001 groß", () => {
     const { isLargeRequest } = loadHelper();
-    expect(isLargeRequest(messagesWithChars(50_000), 1024)).toBe(false);
-    expect(isLargeRequest(messagesWithChars(50_001), 1024)).toBe(true);
+    expect(isLargeRequest(messagesWithChars(48_000), 1024)).toBe(false);
+    expect(isLargeRequest(messagesWithChars(48_001), 1024)).toBe(true);
   });
 
   test("AK-2: max_tokens 1500 nicht groß, 1501 groß", () => {

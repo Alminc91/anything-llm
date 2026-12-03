@@ -233,7 +233,7 @@ kleinerem `priority` zuerst; ohne Feld gilt 0. Mit `GENERIC_OPEN_AI_LARGE_REQUES
 schickt der Container bei **großen** Anfragen `"priority": 10` mit, damit sie hinter kurze
 Chat-Anfragen zurücktreten (Regel des KI-RZ). Kleine Anfragen schicken kein Feld.
 
-- Groß ist eine Anfrage mit mehr als 50.000 Zeichen Text in allen Nachrichten (Bilder zählen
+- Groß ist eine Anfrage mit mehr als 48.000 Zeichen Text in allen Nachrichten (Bilder zählen
   nicht) oder mit `max_tokens` über 1500. Schickt die Anfrage kein `max_tokens` (Provider `litellm`,
   Agenten-Streams), entscheidet nur der Text. Maßgeblich ist der Body, der an das Modell geht, also
   auch der Standard aus `GENERIC_OPEN_AI_MAX_TOKENS`: In `intern` (8192) ist damit jede Anfrage über

@@ -30,11 +30,14 @@
  */
 
 const LARGE_REQUEST_PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
-// Eingabegrenze für etwa 16k Token (D10): Messung auf entwicklung am
+// Eingabegrenze für etwa 16k Token (D10, D10b): Messung auf entwicklung am
 // 03.12.2026, deutsche Kurstexte haben 3,15 bis 3,40 Zeichen je Gemma-Token.
 // 16k Token sind also etwa 50.000 bis 54.000 Zeichen; der Faustwert des
-// KI-RZ (60.000 Zeichen, D3) läge bei etwa 19k Token.
-const LARGE_REQUEST_MAX_INPUT_CHARS = 50_000;
+// KI-RZ (60.000 Zeichen, D3) läge bei etwa 19k Token. Nachmessung am
+// 03.12.2026: Kurstext mit 50.000 Zeichen = 16.309 Gemma-Token, 49.000 =
+// 15.985. 48.000 lässt Abstand, damit die Regel ab 16k Token für jede
+// Textart mit mindestens 3,0 Zeichen je Token greift.
+const LARGE_REQUEST_MAX_INPUT_CHARS = 48_000;
 // Ausgabegrenze des KI-RZ: max_tokens über etwa 1500 gilt als groß.
 const LARGE_REQUEST_MAX_TOKENS = 1500;
 const PRIORITY_MIN = -1000;

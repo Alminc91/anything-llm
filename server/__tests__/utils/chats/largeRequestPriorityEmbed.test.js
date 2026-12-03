@@ -5,7 +5,7 @@
 // und echtem Filter-Normalizer (KIE-480); nur der openai-Client, Datenbank
 // und Vektorsuche sind gemockt. Flottenwerte: max_tokens 1024. Kleine
 // Eingabe: kein priority bei Antwort, Rewrite und Filter; großer Kontext
-// (über der Eingabegrenze, derzeit 50.000 Zeichen): die Antwort schickt
+// (über der Eingabegrenze, derzeit 48.000 Zeichen): die Antwort schickt
 // priority 10.
 // (Test-Gerüst wie genericOpenAiThinkingCallers.test.js)
 
