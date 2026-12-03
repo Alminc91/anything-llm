@@ -43,9 +43,11 @@ const {
  */
 class LargeRequestPriorityChatOpenAI extends ChatOpenAI {
   async completionWithRetry(request, options) {
-    const extra = largeRequestPriority(request?.messages, request?.max_tokens);
     return super.completionWithRetry(
-      "priority" in extra ? { ...request, ...extra } : request,
+      {
+        ...request,
+        ...largeRequestPriority(request?.messages, request?.max_tokens),
+      },
       options
     );
   }
