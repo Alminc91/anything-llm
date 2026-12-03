@@ -11,6 +11,8 @@ jest.mock("../../../utils/AiProviders/modelMap", () => ({
   MODEL_MAP: { get: () => 128_000 },
 }));
 
+const { expectSentBody } = require("../../helpers/largeRequestPriorityBody");
+
 const PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
 const ENV_KEYS = [
   PRIORITY_ENV,
@@ -256,7 +258,7 @@ describe("GenericOpenAiLLM", () => {
       chat_template_kwargs: { reasoning_budget: 512 },
     };
     const { sync } = await sentBodies(makeGeneric, SMALL, options);
-    expect(sync).toEqual({
+    expectSentBody(sync, {
       model: "Chat1",
       messages: SMALL,
       temperature: 0.3,
@@ -273,8 +275,8 @@ describe("LiteLLM (AK-4b)", () => {
   test("kleine Eingabe ohne max_tokens: kein priority, Body wie bisher", async () => {
     process.env[PRIORITY_ENV] = "10";
     const { sync, stream } = await sentBodies(makeLiteLLM, SMALL);
-    expect(sync).toEqual({ model: "Chat1", messages: SMALL, temperature: 0.3 });
-    expect(stream).toEqual({
+    expectSentBody(sync, { model: "Chat1", messages: SMALL, temperature: 0.3 });
+    expectSentBody(stream, {
       model: "Chat1",
       stream: true,
       messages: SMALL,
@@ -296,13 +298,13 @@ describe("LiteLLM (AK-4b)", () => {
     process.env[PRIORITY_ENV] = "7";
     const messages = messagesWithChars(60_001);
     const { sync, stream } = await sentBodies(makeLiteLLM, messages);
-    expect(sync).toEqual({
+    expectSentBody(sync, {
       model: "Chat1",
       messages,
       temperature: 0.3,
       priority: 7,
     });
-    expect(stream).toEqual({
+    expectSentBody(stream, {
       model: "Chat1",
       stream: true,
       messages,
@@ -313,8 +315,8 @@ describe("LiteLLM (AK-4b)", () => {
 
   test("ohne Variable: Body wie bisher", async () => {
     const { sync, stream } = await sentBodies(makeLiteLLM, SMALL);
-    expect(sync).toEqual({ model: "Chat1", messages: SMALL, temperature: 0.3 });
-    expect(stream).toEqual({
+    expectSentBody(sync, { model: "Chat1", messages: SMALL, temperature: 0.3 });
+    expectSentBody(stream, {
       model: "Chat1",
       stream: true,
       messages: SMALL,
@@ -333,33 +335,35 @@ describe("NAK-1: ohne gültigen Wert ist der Body wie vor der Änderung", () => 
     ["10x", "10x"],
     ["1001", "1001"],
     ["-1001", "-1001"],
-  ])("%s: kein priority bei großer Anfrage", async (_l, value) => {
+  ])("%s: Body bei großer Anfrage wie vor der Änderung", async (_l, value) => {
     if (value !== undefined) process.env[PRIORITY_ENV] = value;
+    // Eingabe und max_tokens wären je für sich groß genug für priority.
     const messages = messagesWithChars(60_001);
     const generic = await sentBodies(makeGeneric, messages, {
       temperature: 0.3,
       max_tokens: 8192,
     });
-    expect(JSON.stringify(generic.sync)).toBe(
-      JSON.stringify({
-        model: "Chat1",
-        messages,
-        temperature: 0.3,
-        max_tokens: 8192,
-      })
-    );
-    expect(JSON.stringify(generic.stream)).toBe(
-      JSON.stringify({
-        model: "Chat1",
-        stream: true,
-        messages,
-        temperature: 0.3,
-        max_tokens: 8192,
-      })
-    );
+    expectSentBody(generic.sync, {
+      model: "Chat1",
+      messages,
+      temperature: 0.3,
+      max_tokens: 8192,
+    });
+    expectSentBody(generic.stream, {
+      model: "Chat1",
+      stream: true,
+      messages,
+      temperature: 0.3,
+      max_tokens: 8192,
+    });
     const lite = await sentBodies(makeLiteLLM, messages);
-    expect(lite.sync).not.toHaveProperty("priority");
-    expect(lite.stream).not.toHaveProperty("priority");
+    expectSentBody(lite.sync, { model: "Chat1", messages, temperature: 0.3 });
+    expectSentBody(lite.stream, {
+      model: "Chat1",
+      stream: true,
+      messages,
+      temperature: 0.3,
+    });
   });
 
   test("NAK-2: ungültiger Wert, Anfrage läuft ohne Fehler durch", async () => {
