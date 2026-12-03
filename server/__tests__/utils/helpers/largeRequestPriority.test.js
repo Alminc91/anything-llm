@@ -1,6 +1,6 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen per GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY
-// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2b): der gemeinsame
+// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2c): der gemeinsame
 // Helfer für alle sechs Stellen. Geprüft werden Regel „groß“ (HC3), Wert der
 // Variablen (HC1, HC2, AK-7, NAK-1), Warnung (NAK-2), unveränderte Nachrichten
 // (NAK-5) und die Beispielzeile in beiden .env.example.
@@ -67,12 +67,44 @@ describe("isLargeRequest: Regel „groß“ (HC3)", () => {
     expect(isLargeRequest(SMALL, 1501)).toBe(true);
   });
 
+  // D6 (Fassung 2c): ohne max_tokens entscheidet nur die Eingabe.
   test.each([
     ["undefined", undefined],
     ["null", null],
-  ])("D6: kein max_tokens (%s) ist groß", (_label, maxTokens) => {
+  ])("D6: kein max_tokens (%s): nur die Eingabe zählt", (_label, maxTokens) => {
     const { isLargeRequest } = loadHelper();
-    expect(isLargeRequest(SMALL, maxTokens)).toBe(true);
+    expect(isLargeRequest(SMALL, maxTokens)).toBe(false);
+    expect(isLargeRequest(messagesWithChars(60_000), maxTokens)).toBe(false);
+    expect(isLargeRequest(messagesWithChars(60_001), maxTokens)).toBe(true);
+  });
+
+  test("D6: Aufruf ohne zweites Argument wie kein max_tokens", () => {
+    const { isLargeRequest } = loadHelper();
+    expect(isLargeRequest(SMALL)).toBe(false);
+    expect(isLargeRequest(messagesWithChars(60_001))).toBe(true);
+  });
+
+  // Nicht endliche Werte erscheinen im JSON-Body als null, also wie kein
+  // max_tokens: nur die Eingabe entscheidet, die Prüfung entfällt nie.
+  test.each([
+    ["NaN", NaN],
+    ["Infinity", Infinity],
+    ["-Infinity", -Infinity],
+    ["String abc", "abc"],
+  ])(
+    "nicht endliches max_tokens (%s): nur die Eingabe zählt",
+    (_l, maxTokens) => {
+      const { isLargeRequest } = loadHelper();
+      expect(isLargeRequest(SMALL, maxTokens)).toBe(false);
+      expect(isLargeRequest(messagesWithChars(60_000), maxTokens)).toBe(false);
+      expect(isLargeRequest(messagesWithChars(60_001), maxTokens)).toBe(true);
+    }
+  );
+
+  test("max_tokens als Zahl im String zählt wie die Zahl", () => {
+    const { isLargeRequest } = loadHelper();
+    expect(isLargeRequest(SMALL, "1501")).toBe(true);
+    expect(isLargeRequest(SMALL, "1500")).toBe(false);
   });
 
   test("AK-3: Textteile eines Arrays zählen, Bildteile nicht", () => {
@@ -148,14 +180,28 @@ describe("largeRequestPriority(messages, max_tokens)", () => {
     expect(largeRequestPriority(messagesWithChars(60_000), 1500)).toEqual({});
   });
 
-  test("große Anfrage durch Eingabe, durch max_tokens und ohne max_tokens", () => {
+  test("große Anfrage durch Eingabe oder durch max_tokens", () => {
     setEnv("10");
     const { largeRequestPriority } = loadHelper();
     expect(largeRequestPriority(messagesWithChars(60_001), 1024)).toEqual({
       priority: 10,
     });
     expect(largeRequestPriority(SMALL, 1501)).toEqual({ priority: 10 });
-    expect(largeRequestPriority(SMALL)).toEqual({ priority: 10 });
+  });
+
+  test("D6: ohne max_tokens nur bei großer Eingabe priority", () => {
+    setEnv("10");
+    const { largeRequestPriority } = loadHelper();
+    expect(largeRequestPriority(SMALL)).toEqual({});
+    expect(largeRequestPriority(SMALL, null)).toEqual({});
+    expect(largeRequestPriority(messagesWithChars(60_000))).toEqual({});
+    expect(largeRequestPriority(messagesWithChars(60_001))).toEqual({
+      priority: 10,
+    });
+    expect(largeRequestPriority(SMALL, Infinity)).toEqual({});
+    expect(largeRequestPriority(messagesWithChars(60_001), Infinity)).toEqual({
+      priority: 10,
+    });
   });
 
   test.each([
@@ -175,15 +221,15 @@ describe("largeRequestPriority(messages, max_tokens)", () => {
     setEnv(value);
     const { largeRequestPriority } = loadHelper();
     expect(largeRequestPriority(messagesWithChars(60_001), 8192)).toEqual({});
-    expect(largeRequestPriority(SMALL)).toEqual({});
+    expect(largeRequestPriority(messagesWithChars(60_001))).toEqual({});
   });
 
   test("Variable wird je Anfrage gelesen (Änderung wirkt ohne Neuladen)", () => {
     const { largeRequestPriority } = loadHelper();
     setEnv("10");
-    expect(largeRequestPriority(SMALL)).toEqual({ priority: 10 });
+    expect(largeRequestPriority(SMALL, 2048)).toEqual({ priority: 10 });
     setEnv("");
-    expect(largeRequestPriority(SMALL)).toEqual({});
+    expect(largeRequestPriority(SMALL, 2048)).toEqual({});
   });
 
   test("NAK-5: Nachrichten bleiben unverändert (Referenz und Inhalt)", () => {

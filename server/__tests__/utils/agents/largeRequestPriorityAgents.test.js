@@ -1,6 +1,6 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen per GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY bei
-// Agenten (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2b, AK-4,
+// Agenten (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2c, AK-4,
 // AK-4b, NAK-1, NAK-5): aibitat-Provider generic-openai und litellm (Chat
 // und Stream) sowie der LangChain-Weg (LangChainChatModel, summarize.js).
 // Der openai-Client wird gemockt; geprüft wird der Body, der an
@@ -164,9 +164,23 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
     else expect(chat).not.toHaveProperty("priority");
   });
 
-  test("D6: Stream ohne max_tokens schickt priority, auch bei kleiner Eingabe", async () => {
+  test("D6: Stream ohne max_tokens und kleine Eingabe: kein priority", async () => {
     const { stream } = await agentBodies(makeGeneric, SMALL);
+    expect(stream).toEqual({
+      model: "Chat1",
+      stream: true,
+      messages: expect.any(Array),
+    });
+  });
+
+  test("D6: Stream ohne max_tokens und genau 60.000 Zeichen: kein priority", async () => {
+    const { stream } = await agentBodies(makeGeneric, EXACT);
     expect(stream).not.toHaveProperty("max_tokens");
+    expect(stream).not.toHaveProperty("priority");
+  });
+
+  test("D6: Stream ohne max_tokens und große Eingabe: priority", async () => {
+    const { stream } = await agentBodies(makeGeneric, LARGE);
     expect(stream).toEqual({
       model: "Chat1",
       stream: true,
@@ -177,9 +191,30 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
 });
 
 describe("AK-4b: Agenten-Provider litellm (ohne max_tokens, D6)", () => {
-  test("Chat und Stream schicken priority", async () => {
+  test("kleine Eingabe: Chat und Stream ohne priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     const { chat, stream } = await agentBodies(makeLite, SMALL);
+    expect(chat).toEqual({
+      model: "Chat1",
+      messages: expect.any(Array),
+    });
+    expect(stream).toEqual({
+      model: "Chat1",
+      stream: true,
+      messages: expect.any(Array),
+    });
+  });
+
+  test("genau 60.000 Zeichen: Chat und Stream ohne priority", async () => {
+    process.env[PRIORITY_ENV] = "10";
+    const { chat, stream } = await agentBodies(makeLite, EXACT);
+    expect(chat).not.toHaveProperty("priority");
+    expect(stream).not.toHaveProperty("priority");
+  });
+
+  test("große Eingabe: Chat und Stream mit priority", async () => {
+    process.env[PRIORITY_ENV] = "10";
+    const { chat, stream } = await agentBodies(makeLite, LARGE);
     expect(chat).toEqual({
       model: "Chat1",
       messages: expect.any(Array),
@@ -229,9 +264,17 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
     expect(create.mock.calls[0][0].priority).toBe(10);
   });
 
-  test("AK-4b: litellm (ohne max_tokens) schickt priority", async () => {
+  test("AK-4b: litellm ohne max_tokens und kleine Eingabe: kein priority", async () => {
     const { model, create } = langChainModel("litellm");
     await model.invoke("Kurz.");
+    const body = create.mock.calls[0][0];
+    expect(body.max_tokens).toBeUndefined();
+    expect(body).not.toHaveProperty("priority");
+  });
+
+  test("AK-4b: litellm ohne max_tokens und große Eingabe: priority", async () => {
+    const { model, create } = langChainModel("litellm");
+    await model.invoke(text(60_001));
     const body = create.mock.calls[0][0];
     expect(body.max_tokens).toBeUndefined();
     expect(body.priority).toBe(10);
@@ -319,10 +362,21 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
     for (const body of bodies) expect(body.priority).toBe(10);
   });
 
-  test("AK-4b: litellm schickt priority", async () => {
+  test("AK-4b: litellm, kleine Eingabe ohne max_tokens: kein priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     const bodies = await summarize("litellm", "Ein kurzer Text.");
     expect(bodies).toHaveLength(1);
+    expect(bodies[0].max_tokens).toBeUndefined();
+    expect(bodies[0]).not.toHaveProperty("priority");
+  });
+
+  test("AK-4b: litellm, große Eingabe in einem Aufruf: priority", async () => {
+    process.env[PRIORITY_ENV] = "10";
+    const bodies = await summarize("litellm", "Absatz.\n\n".repeat(7000), {
+      numTokens: () => 0,
+    });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].max_tokens).toBeUndefined();
     expect(bodies[0].priority).toBe(10);
   });
 

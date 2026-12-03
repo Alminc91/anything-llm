@@ -1,7 +1,7 @@
 /**
  * Kufer-Fork: Priorität großer Anfragen an OpenAI-kompatible Server per
  * Umgebungsvariable `GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY`
- * (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2b).
+ * (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2c).
  *
  * vLLM mit `--scheduling-policy priority` bearbeitet Anfragen mit kleinerer
  * `priority` zuerst (Standard 0). Das KI-RZ bittet, große Anfragen mit
@@ -13,8 +13,10 @@
  *      `LARGE_REQUEST_MAX_INPUT_CHARS` sind (Strings und Textteile von
  *      Inhalten als Array; Bildteile zählen nicht), oder
  *  (b) das tatsächlich gesendete `max_tokens` größer als
- *      `LARGE_REQUEST_MAX_TOKENS` ist, oder
- *  (c) die Anfrage kein `max_tokens` schickt (Ausgabe unbegrenzt, D6).
+ *      `LARGE_REQUEST_MAX_TOKENS` ist.
+ * Schickt die Anfrage kein `max_tokens`, entscheidet nur (a) (D6). Ein nicht
+ * endliches `max_tokens` (NaN, Infinity) steht im JSON-Body als `null` und
+ * zählt deshalb ebenso als nicht gesendet: auch dann entscheidet (a).
  *
  * Erlaubt ist eine ganze Zahl von -1000 bis 1000 (Leerzeichen am Rand egal).
  * Ohne Variable, leer, `0` oder ungültig schickt keine Anfrage `priority`;
@@ -89,14 +91,15 @@ function messageContentChars(messages) {
 /**
  * Regel „groß“ an den tatsächlich gesendeten Werten.
  * @param {Array} messages - Nachrichten, wie sie im Body stehen
- * @param {number|null|undefined} maxTokens - `max_tokens`, wie es im Body
- *   steht; `undefined` oder `null` = nicht gesendet (groß, D6)
+ * @param {number|null|undefined} [maxTokens] - `max_tokens`, wie es im Body
+ *   steht; `undefined`, `null` oder nicht endlich = nicht gesendet, dann
+ *   entscheidet nur die Eingabe (D6)
  * @returns {boolean}
  */
 function isLargeRequest(messages, maxTokens) {
-  if (maxTokens === undefined || maxTokens === null) return true;
-  const outputLimit = Number(maxTokens);
-  if (!Number.isFinite(outputLimit) || outputLimit > LARGE_REQUEST_MAX_TOKENS)
+  const outputLimit =
+    maxTokens === undefined || maxTokens === null ? NaN : Number(maxTokens);
+  if (Number.isFinite(outputLimit) && outputLimit > LARGE_REQUEST_MAX_TOKENS)
     return true;
   return messageContentChars(messages) > LARGE_REQUEST_MAX_INPUT_CHARS;
 }

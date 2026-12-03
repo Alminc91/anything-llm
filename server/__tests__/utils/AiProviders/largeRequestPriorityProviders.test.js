@@ -1,7 +1,7 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen per GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY im
 // Body der LLM-Provider (Spezifikation issues/priority-chatbot-vllm.md,
-// Fassung 2b): GenericOpenAiLLM und LiteLLM, je getChatCompletion und
+// Fassung 2c): GenericOpenAiLLM und LiteLLM, je getChatCompletion und
 // streamGetChatCompletion (AK-1 bis AK-3, AK-4b, AK-7, NAK-1, NAK-4, NAK-5).
 // Der openai-Client wird gemockt; geprüft wird exakt der Body, der an
 // `chat.completions.create` übergeben wird.
@@ -269,33 +269,46 @@ describe("GenericOpenAiLLM", () => {
 });
 
 describe("LiteLLM (AK-4b)", () => {
-  // LiteLLM schickt kein max_tokens: nach D6 ist jede Anfrage groß.
-  test("ohne max_tokens im Body: priority in beiden Aufrufen", async () => {
+  // LiteLLM schickt kein max_tokens: nach D6 entscheidet nur die Eingabe.
+  test("kleine Eingabe ohne max_tokens: kein priority, Body wie bisher", async () => {
     process.env[PRIORITY_ENV] = "10";
     const { sync, stream } = await sentBodies(makeLiteLLM, SMALL);
-    expect(sync).toEqual({
-      model: "Chat1",
-      messages: SMALL,
-      temperature: 0.3,
-      priority: 10,
-    });
+    expect(sync).toEqual({ model: "Chat1", messages: SMALL, temperature: 0.3 });
     expect(stream).toEqual({
       model: "Chat1",
       stream: true,
       messages: SMALL,
       temperature: 0.3,
-      priority: 10,
     });
+  });
+
+  test("genau 60.000 Zeichen: kein priority", async () => {
+    process.env[PRIORITY_ENV] = "10";
+    const { sync, stream } = await sentBodies(
+      makeLiteLLM,
+      messagesWithChars(60_000)
+    );
+    expect(sync).not.toHaveProperty("priority");
+    expect(stream).not.toHaveProperty("priority");
   });
 
   test("große Eingabe: priority in beiden Aufrufen", async () => {
     process.env[PRIORITY_ENV] = "7";
-    const { sync, stream } = await sentBodies(
-      makeLiteLLM,
-      messagesWithChars(60_001)
-    );
-    expect(sync.priority).toBe(7);
-    expect(stream.priority).toBe(7);
+    const messages = messagesWithChars(60_001);
+    const { sync, stream } = await sentBodies(makeLiteLLM, messages);
+    expect(sync).toEqual({
+      model: "Chat1",
+      messages,
+      temperature: 0.3,
+      priority: 7,
+    });
+    expect(stream).toEqual({
+      model: "Chat1",
+      stream: true,
+      messages,
+      temperature: 0.3,
+      priority: 7,
+    });
   });
 
   test("ohne Variable: Body wie bisher", async () => {

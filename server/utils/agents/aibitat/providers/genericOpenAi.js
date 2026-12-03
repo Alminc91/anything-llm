@@ -76,7 +76,7 @@ class GenericOpenAiProvider extends InheritMultiple([Provider, UnTooled]) {
       model: this.model,
       stream: true,
       messages,
-      // Ohne max_tokens gilt die Anfrage als groß (D6)
+      // Ohne max_tokens entscheidet nur die Eingabe (D6)
       ...largeRequestPriority(messages),
     });
   }

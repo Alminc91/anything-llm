@@ -234,9 +234,10 @@ schickt der Container bei **großen** Anfragen `"priority": 10` mit, damit sie h
 Chat-Anfragen zurücktreten (Regel des KI-RZ). Kleine Anfragen schicken kein Feld.
 
 - Groß ist eine Anfrage mit mehr als 60.000 Zeichen Text in allen Nachrichten (Bilder zählen
-  nicht), mit `max_tokens` über 1500 oder ohne `max_tokens`. Maßgeblich ist der Body, der an das
-  Modell geht, also auch der Standard aus `GENERIC_OPEN_AI_MAX_TOKENS`: In `intern` (8192) ist damit
-  jede Anfrage groß.
+  nicht) oder mit `max_tokens` über 1500. Schickt die Anfrage kein `max_tokens` (Provider `litellm`,
+  Agenten-Streams), entscheidet nur der Text. Maßgeblich ist der Body, der an das Modell geht, also
+  auch der Standard aus `GENERIC_OPEN_AI_MAX_TOKENS`: In `intern` (8192) ist damit jede Anfrage über
+  `generic-openai` groß.
 - Gilt für die Provider `generic-openai` und `litellm` (auch als Workspace-Provider), für Chats,
   Widget, Entwickler-API und Agenten. Andere Provider schicken kein `priority`.
 - Ein `priority` in der Anfrage an die Entwickler-API wird ignoriert; nur die Regel entscheidet.

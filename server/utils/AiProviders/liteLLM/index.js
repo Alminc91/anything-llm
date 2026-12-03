@@ -133,7 +133,7 @@ class LiteLLM {
           model: this.model,
           messages,
           temperature,
-          // Kufer-Fork: ohne max_tokens gilt jede Anfrage als groß (D6);
+          // Kufer-Fork: ohne max_tokens entscheidet nur die Eingabe (D6);
           // priority nur mit gesetzter GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY.
           ...largeRequestPriority(messages),
         })
