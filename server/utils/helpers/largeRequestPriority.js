@@ -48,12 +48,9 @@ function envLargeRequestPriority() {
   const value = (process.env[LARGE_REQUEST_PRIORITY_ENV] ?? "").trim();
   if (value === "") return undefined;
 
+  // NaN (kein ganzzahliger Text) fällt durch beide Vergleiche.
   const priority = /^-?\d+$/.test(value) ? Number(value) : NaN;
-  if (
-    Number.isSafeInteger(priority) &&
-    priority >= PRIORITY_MIN &&
-    priority <= PRIORITY_MAX
-  )
+  if (priority >= PRIORITY_MIN && priority <= PRIORITY_MAX)
     return priority === 0 ? undefined : priority;
 
   if (!warnedInvalidValue) {
