@@ -29,6 +29,29 @@ const {
   createBedrockChatClient,
 } = require("../../../AiProviders/bedrock/utils");
 const { OllamaAILLM } = require("../../../AiProviders/ollama");
+const {
+  largeRequestPriority,
+} = require("../../../helpers/largeRequestPriority");
+
+/**
+ * Kufer-Fork: ChatOpenAI für `generic-openai` und `litellm`, das die Regel
+ * aus `largeRequestPriority.js` je Aufruf an den tatsächlich gesendeten
+ * Werten anwendet (Nachrichten und `max_tokens` des fertigen Bodys). Große
+ * Anfragen bekommen `priority`, sonst bleibt der Body unverändert.
+ * `completionWithRetry` ist die eine Stelle, über die ChatOpenAI jeden Body
+ * an den openai-Client gibt (mit und ohne Streaming).
+ */
+class LargeRequestPriorityChatOpenAI extends ChatOpenAI {
+  async completionWithRetry(request, options) {
+    return super.completionWithRetry(
+      {
+        ...request,
+        ...largeRequestPriority(request?.messages, request?.max_tokens),
+      },
+      options
+    );
+  }
+}
 
 const DEFAULT_WORKSPACE_PROMPT =
   "You are a helpful ai assistant who can assist the user and use tools available to help answer the users prompts and questions.";
@@ -146,7 +169,7 @@ class Provider {
           ...config,
         });
       case "generic-openai":
-        return new ChatOpenAI({
+        return new LargeRequestPriorityChatOpenAI({
           configuration: {
             baseURL: process.env.GENERIC_OPEN_AI_BASE_PATH,
           },
@@ -308,7 +331,7 @@ class Provider {
           ...config,
         });
       case "litellm":
-        return new ChatOpenAI({
+        return new LargeRequestPriorityChatOpenAI({
           configuration: {
             baseURL: process.env.LITE_LLM_BASE_PATH,
           },

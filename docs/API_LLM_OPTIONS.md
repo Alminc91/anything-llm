@@ -194,6 +194,7 @@ Reasoning und Antwort.
 | `LLM_REQUEST_MAX_TOKENS_CEILING` | Obergrenze für `max_tokens` pro Anfrage; ohne ENV gilt 16384 (bzw. das Kontextfenster, falls kleiner). Bewusst nicht das ganze Kontextfenster: die GPU ist flottenweit geteilt, sehr lange Generierungen verdrängen den Prefix-Cache aller Kunden. Nur für einzelne Container gezielt höher setzen. | nicht gesetzt (= 16384) |
 | `LLM_CHAT_TEMPLATE_KWARGS_ALLOWLIST` | weitere erlaubte Schlüssel für `chat_template_kwargs`, kommagetrennt (z. B. für andere Modelle) | nicht gesetzt |
 | `GENERIC_OPEN_AI_ENABLE_THINKING` | Thinking für den ganzen Container: `true` oder `false` (Groß-/Kleinschreibung egal), siehe unten | nicht gesetzt |
+| `GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY` | `priority` für große Anfragen an vLLM: ganze Zahl von −1000 bis 1000, siehe unten | nicht gesetzt (vorgesehen: `10`) |
 
 Die Flotte behält 45000/1024; intern hat die höheren Werte in `/var/docker/intern/intern.env`.
 
@@ -224,3 +225,23 @@ bleibt leer.
   setzen.
 - Gilt nur für den Generic-OpenAI-Provider. Andere Provider und die Agenten-Provider schicken
   keinen Schalter.
+
+### Vorrang für kurze Anfragen (`GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY`)
+
+Läuft das Modell auf vLLM mit `--scheduling-policy priority` (Chat1), bearbeitet vLLM Anfragen mit
+kleinerem `priority` zuerst; ohne Feld gilt 0. Mit `GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY=10`
+schickt der Container bei **großen** Anfragen `"priority": 10` mit, damit sie hinter kurze
+Chat-Anfragen zurücktreten (Regel des KI-RZ). Kleine Anfragen schicken kein Feld.
+
+- Groß ist eine Anfrage mit mehr als 48.000 Zeichen Text in allen Nachrichten (Bilder zählen
+  nicht) oder mit `max_tokens` über 1500. Schickt die Anfrage kein `max_tokens` (Provider `litellm`,
+  Agenten-Streams), entscheidet nur der Text. Maßgeblich ist der Body, der an das Modell geht, also
+  auch der Standard aus `GENERIC_OPEN_AI_MAX_TOKENS`: In `intern` (8192) ist damit jede Anfrage über
+  `generic-openai` groß.
+- Gilt für die Provider `generic-openai` und `litellm` (auch als Workspace-Provider), für Chats,
+  Widget, Entwickler-API und Agenten. Andere Provider schicken kein `priority`.
+- Ein `priority` in der Anfrage an die Entwickler-API wird ignoriert; nur die Regel entscheidet.
+- Nicht gesetzt, leer, `0` oder ungültig (z. B. `1.5`, `10x`, `1001`): kein `priority` im Body.
+  Ein ungültiger Wert erzeugt einmal je Prozess eine Warnung im Log, ohne den Wert.
+- Nur setzen, wenn der Modellserver mit Priority Scheduling läuft: vLLM ohne diesen Modus lehnt
+  jede Anfrage mit `priority` ungleich 0 ab.

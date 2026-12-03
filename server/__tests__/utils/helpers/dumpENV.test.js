@@ -79,3 +79,46 @@ describe("dumpENV: GENERIC_OPEN_AI_ENABLE_THINKING", () => {
     expect(lineFor(content, "NICHT_GESCHUETZT")).toBeNull();
   });
 });
+
+// AK-6 (issues/priority-chatbot-vllm.md): GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY
+// übersteht das Neuschreiben der .env (protectedKeys, HC7).
+describe("dumpENV: GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY", () => {
+  test.each(["10", "-1000", "abc"])(
+    "AK-6: Wert %j steht unverändert in der .env",
+    (value) => {
+      const content = dumpWith({
+        LLM_PROVIDER: "generic-openai",
+        GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY: value,
+      });
+      expect(lineFor(content, "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY")).toBe(
+        `GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY='${value}'`
+      );
+      expect(dotenv.parse(content).GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY).toBe(
+        value
+      );
+    }
+  );
+
+  test("auch bei LLM_PROVIDER=litellm", () => {
+    const content = dumpWith({
+      LLM_PROVIDER: "litellm",
+      GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY: "10",
+    });
+    expect(lineFor(content, "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY")).toBe(
+      "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY='10'"
+    );
+  });
+
+  test("ohne Variable keine Zeile, übrige Schlüssel unverändert", () => {
+    const content = dumpWith({
+      LLM_PROVIDER: "generic-openai",
+      GENERIC_OPEN_AI_ENABLE_THINKING: "false",
+    });
+    expect(
+      lineFor(content, "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY")
+    ).toBeNull();
+    expect(lineFor(content, "GENERIC_OPEN_AI_ENABLE_THINKING")).toBe(
+      "GENERIC_OPEN_AI_ENABLE_THINKING='false'"
+    );
+  });
+});

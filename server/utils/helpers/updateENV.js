@@ -1388,6 +1388,8 @@ function dumpENV() {
     "GENERIC_OPEN_AI_CUSTOM_HEADERS",
     // Kufer-Fork: Thinking-Schalter für Generic OpenAI (true/false)
     "GENERIC_OPEN_AI_ENABLE_THINKING",
+    // Kufer-Fork: priority für große Anfragen (generic-openai und litellm)
+    "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY",
 
     // Specify Chromium args for collector
     "ANYTHINGLLM_CHROMIUM_ARGS",

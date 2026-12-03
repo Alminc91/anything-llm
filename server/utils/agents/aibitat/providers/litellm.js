@@ -2,6 +2,9 @@ const OpenAI = require("openai");
 const Provider = require("./ai-provider.js");
 const InheritMultiple = require("./helpers/classes.js");
 const UnTooled = require("./helpers/untooled.js");
+const {
+  largeRequestPriority,
+} = require("../../../helpers/largeRequestPriority");
 
 /**
  * The agent provider for LiteLLM.
@@ -36,6 +39,9 @@ class LiteLLMProvider extends InheritMultiple([Provider, UnTooled]) {
       .create({
         model: this.model,
         messages,
+        // Kufer-Fork: ohne max_tokens entscheidet nur die Eingabe (D6);
+        // priority nur mit gesetzter GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY.
+        ...largeRequestPriority(messages),
       })
       .then((result) => {
         if (!result.hasOwnProperty("choices"))
@@ -54,6 +60,7 @@ class LiteLLMProvider extends InheritMultiple([Provider, UnTooled]) {
       model: this.model,
       stream: true,
       messages,
+      ...largeRequestPriority(messages),
     });
   }
 

@@ -5,6 +5,9 @@ const UnTooled = require("./helpers/untooled.js");
 const { toValidNumber } = require("../../../http/index.js");
 const { getAnythingLLMUserAgent } = require("../../../../endpoints/utils");
 const { GenericOpenAiLLM } = require("../../../AiProviders/genericOpenAi");
+const {
+  largeRequestPriority,
+} = require("../../../helpers/largeRequestPriority");
 
 /**
  * The agent provider for the Generic OpenAI provider.
@@ -53,6 +56,8 @@ class GenericOpenAiProvider extends InheritMultiple([Provider, UnTooled]) {
         temperature: 0,
         messages,
         max_tokens: this.maxTokens,
+        // Kufer-Fork: priority nur bei großer Anfrage (largeRequestPriority.js)
+        ...largeRequestPriority(messages, this.maxTokens),
       })
       .then((result) => {
         if (!result.hasOwnProperty("choices"))
@@ -71,6 +76,8 @@ class GenericOpenAiProvider extends InheritMultiple([Provider, UnTooled]) {
       model: this.model,
       stream: true,
       messages,
+      // Ohne max_tokens entscheidet nur die Eingabe (D6)
+      ...largeRequestPriority(messages),
     });
   }
 

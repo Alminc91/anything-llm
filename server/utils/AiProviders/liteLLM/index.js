@@ -6,6 +6,7 @@ const {
   handleDefaultStreamResponseV2,
   formatChatHistory,
 } = require("../../helpers/chat/responses");
+const { largeRequestPriority } = require("../../helpers/largeRequestPriority");
 
 class LiteLLM {
   constructor(embedder = null, modelPreference = null) {
@@ -132,6 +133,9 @@ class LiteLLM {
           model: this.model,
           messages,
           temperature,
+          // Kufer-Fork: ohne max_tokens entscheidet nur die Eingabe (D6);
+          // priority nur mit gesetzter GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY.
+          ...largeRequestPriority(messages),
         })
         .catch((e) => {
           throw new Error(e.message);
@@ -167,6 +171,7 @@ class LiteLLM {
         stream: true,
         messages,
         temperature,
+        ...largeRequestPriority(messages),
       }),
       messages,
       runPromptTokenCalculation: true,
