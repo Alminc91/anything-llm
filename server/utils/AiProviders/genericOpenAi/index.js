@@ -244,14 +244,13 @@ class GenericOpenAiLLM {
       reasoning_effort,
       chat_template_kwargs,
     });
-    const maxTokens = max_tokens ?? this.maxTokens;
     const result = await LLMPerformanceMonitor.measureAsyncFunction(
       this.openai.chat.completions
         .create({
           model: this.model,
           messages,
           temperature,
-          max_tokens: maxTokens,
+          max_tokens: max_tokens ?? this.maxTokens,
           // Optionale Anfrage-Optionen (utils/helpers/chat/llmRequestOptions.js):
           // nur gesetzte Felder, damit der Body ohne sie byte-gleich bleibt.
           ...(top_p !== undefined && { top_p }),
@@ -261,7 +260,7 @@ class GenericOpenAiLLM {
           }),
           // Kufer-Fork: priority nur bei großer Anfrage und gesetzter
           // GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY (sonst kein Schlüssel).
-          ...largeRequestPriority(messages, maxTokens),
+          ...largeRequestPriority(messages),
         })
         .catch((e) => {
           throw new Error(e.message);
@@ -310,20 +309,19 @@ class GenericOpenAiLLM {
       reasoning_effort,
       chat_template_kwargs,
     });
-    const maxTokens = max_tokens ?? this.maxTokens;
     const measuredStreamRequest = await LLMPerformanceMonitor.measureStream({
       func: this.openai.chat.completions.create({
         model: this.model,
         stream: true,
         messages,
         temperature,
-        max_tokens: maxTokens,
+        max_tokens: max_tokens ?? this.maxTokens,
         ...(top_p !== undefined && { top_p }),
         ...(reasoning_effort !== undefined && { reasoning_effort }),
         ...(templateKwargs !== undefined && {
           chat_template_kwargs: templateKwargs,
         }),
-        ...largeRequestPriority(messages, maxTokens),
+        ...largeRequestPriority(messages),
       }),
       messages,
       runPromptTokenCalculation: true,

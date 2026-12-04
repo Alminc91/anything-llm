@@ -78,14 +78,16 @@
 // dasselbe wie die ganze Antwort (parseCardsReply). Gespeichert als
 // followUps (Widget-Verlauf), im LLM-Verlauf wieder als letzte Zeile.
 //
-// KIE-576 Absicherung: Mit gültiger Kategorie-Karte (embedCategoryChains.js,
-// nur ohne Kurskarten) prüft eine letzte Stufe (OverviewLinkFilter) jeden
-// Link an seiner Adresse, bevor er gesendet wird (R1-D1): Knoten der Karte
-// bekommen Titel, Zahl und Adresse aus der Karte; Übersichtslinks auf einen
-// Kurs-Link oder eine unbekannte Adresse entfallen; die Übersichtszeile
+// KIE-576 Absicherung: Ohne Kurskarten (embedCategoryChains.js) prüft eine
+// letzte Stufe (OverviewLinkFilter) jeden Link an seiner Adresse, bevor er
+// gesendet wird (R1-D1): Knoten der Karte bekommen Titel, Zahl und Adresse
+// aus der Karte; Übersichtslinks auf einen Kurs-Link oder eine unbekannte
+// Adresse entfallen; die Übersichtszeile
 // „Mehr Kurse zum Thema: [<Titel> (<n> Kurse)](<url>)“ setzt der Server (E29),
-// je Link eine Zeile (S7-1).
-// Stream und gespeicherter Text entscheiden gleich; ohne Karte keine Stufe.
+// je Link eine Zeile (S7-1). Ohne gültige Karte läuft die Stufe ohne Knoten
+// (8.2.1).
+// Stream und gespeicherter Text entscheiden gleich; im Kurskarten-Modus
+// keine Stufe.
 
 const { writeResponseChunk } = require("../helpers/chat/responses");
 const { safeJsonParse } = require("../http");
@@ -907,7 +909,8 @@ function emphasisClosers(lineText) {
  * Kategorie-Link hinter einer kurzen Einleitung (ownIntroLink), setzt der
  * Server die Zeile wie bei der Einleitung E29. Bis zur Entscheidung wird
  * die erste Zeile eines Absatzes gehalten (höchstens OWN_INTRO_MAX Zeichen,
- * Link und Zeilenende dahinter).
+ * Link und Zeilenende dahinter). Entfällt der Link, entfällt die ganze
+ * Zeile samt Zeilenende wie bei E29 (8.2.1 F02), mit und ohne Karte.
  * Nicht erkannte Linkformen ("[" bzw. "<" ohne gültigen Link, verschachtelte
  * Links, Referenzlinks, Links über ein Zeilenende) gelten in
  * Übersichtszeile und -block als entfernte Links (fail-closed); ein Link
@@ -1337,6 +1340,14 @@ class OverviewLinkFilter {
             i = found.end;
             continue;
           }
+          if (verdict?.remove) {
+            // 8.2.1 F02: der einzige Link der gehaltenen Zeile entfällt, also
+            // die ganze Zeile samt Zeilenende (wie E29 ohne behaltenen Link),
+            // mit und ohne gültige Karte; nichts davon ist gesendet
+            out += this.#removeLink();
+            i = found.end;
+            continue;
+          }
           this.ownIntroSeen = true;
         }
       }
@@ -1378,7 +1389,8 @@ class OverviewLinkFilter {
 
 /**
  * Übersichtslinks einer vollständigen Antwort prüfen (OverviewLinkFilter in
- * einem Durchgang). Ohne Prüfer (keine gültige Karte) unverändert.
+ * einem Durchgang). Ohne Prüfer (Kurskarten-Modus, map null) unverändert;
+ * ohne gültige Karte prüft der Filter ohne Knoten (8.2.1).
  * @param {any} text
  * @param {object|null} overviewLinks - createOverviewLinkGuard()
  * @returns {any}

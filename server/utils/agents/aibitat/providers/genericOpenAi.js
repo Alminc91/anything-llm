@@ -57,7 +57,7 @@ class GenericOpenAiProvider extends InheritMultiple([Provider, UnTooled]) {
         messages,
         max_tokens: this.maxTokens,
         // Kufer-Fork: priority nur bei großer Anfrage (largeRequestPriority.js)
-        ...largeRequestPriority(messages, this.maxTokens),
+        ...largeRequestPriority(messages),
       })
       .then((result) => {
         if (!result.hasOwnProperty("choices"))
@@ -76,7 +76,7 @@ class GenericOpenAiProvider extends InheritMultiple([Provider, UnTooled]) {
       model: this.model,
       stream: true,
       messages,
-      // Ohne max_tokens entscheidet nur die Eingabe (D6)
+      // Kufer-Fork: priority nur bei großer Anfrage (largeRequestPriority.js)
       ...largeRequestPriority(messages),
     });
   }
