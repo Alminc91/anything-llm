@@ -39,8 +39,8 @@ class LiteLLMProvider extends InheritMultiple([Provider, UnTooled]) {
       .create({
         model: this.model,
         messages,
-        // Kufer-Fork: ohne max_tokens entscheidet nur die Eingabe (D6);
-        // priority nur mit gesetzter GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY.
+        // Kufer-Fork: priority nur bei großer Eingabe und gesetzter
+        // GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY (largeRequestPriority.js).
         ...largeRequestPriority(messages),
       })
       .then((result) => {

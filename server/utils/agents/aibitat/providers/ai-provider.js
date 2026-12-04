@@ -36,8 +36,8 @@ const {
 /**
  * Kufer-Fork: ChatOpenAI für `generic-openai` und `litellm`, das die Regel
  * aus `largeRequestPriority.js` je Aufruf an den tatsächlich gesendeten
- * Werten anwendet (Nachrichten und `max_tokens` des fertigen Bodys). Große
- * Anfragen bekommen `priority`, sonst bleibt der Body unverändert.
+ * Nachrichten des fertigen Bodys anwendet. Große Anfragen bekommen
+ * `priority`, sonst bleibt der Body unverändert.
  * `completionWithRetry` ist die eine Stelle, über die ChatOpenAI jeden Body
  * an den openai-Client gibt (mit und ohne Streaming).
  */
@@ -46,7 +46,7 @@ class LargeRequestPriorityChatOpenAI extends ChatOpenAI {
     return super.completionWithRetry(
       {
         ...request,
-        ...largeRequestPriority(request?.messages, request?.max_tokens),
+        ...largeRequestPriority(request?.messages),
       },
       options
     );
