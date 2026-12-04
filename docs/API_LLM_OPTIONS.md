@@ -233,11 +233,13 @@ kleinerem `priority` zuerst; ohne Feld gilt 0. Mit `GENERIC_OPEN_AI_LARGE_REQUES
 schickt der Container bei **großen** Anfragen `"priority": 10` mit, damit sie hinter kurze
 Chat-Anfragen zurücktreten (Regel des KI-RZ). Kleine Anfragen schicken kein Feld.
 
-- Groß ist eine Anfrage mit mehr als 48.000 Zeichen Text in allen Nachrichten (Bilder zählen
-  nicht) oder mit `max_tokens` über 1500. Schickt die Anfrage kein `max_tokens` (Provider `litellm`,
-  Agenten-Streams), entscheidet nur der Text. Maßgeblich ist der Body, der an das Modell geht, also
-  auch der Standard aus `GENERIC_OPEN_AI_MAX_TOKENS`: In `intern` (8192) ist damit jede Anfrage über
-  `generic-openai` groß.
+- Groß ist eine Anfrage mit mehr als 50.000 Zeichen Text in allen Nachrichten (Bilder zählen
+  nicht), bei deutschem Kurstext etwa 16k Token. Maßgeblich sind die Nachrichten im Body, der an
+  das Modell geht.
+- `max_tokens` zählt nicht: vLLM reserviert dafür nichts, andere Anfragen bremst vor allem das
+  Einlesen langer Eingaben (Prefill). Außerdem setzt AnythingLLM `max_tokens` für alle Anfragen
+  gleich (`GENERIC_OPEN_AI_MAX_TOKENS`), der Wert sagt also nichts über die einzelne Anfrage. Auch
+  mit 8192 (`intern`, `entwicklung`) bleiben kurze Anfragen ohne Feld.
 - Gilt für die Provider `generic-openai` und `litellm` (auch als Workspace-Provider), für Chats,
   Widget, Entwickler-API und Agenten. Andere Provider schicken kein `priority`.
 - Ein `priority` in der Anfrage an die Entwickler-API wird ignoriert; nur die Regel entscheidet.
