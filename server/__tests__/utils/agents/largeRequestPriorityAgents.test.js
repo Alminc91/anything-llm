@@ -1,10 +1,10 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen per GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY bei
-// Agenten (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2c, AK-4,
+// Agenten (Spezifikation issues/priority-chatbot-vllm.md, Fassung 3, AK-4,
 // AK-4b, NAK-1, NAK-5): aibitat-Provider generic-openai und litellm (Chat
 // und Stream) sowie der LangChain-Weg (LangChainChatModel, summarize.js).
 // Der openai-Client wird gemockt; geprüft wird der Body, der an
-// `chat.completions.create` geht.
+// `chat.completions.create` geht. Nach D11 zählt nur die Eingabe.
 
 jest.mock("../../../models/systemPromptVariables");
 jest.mock("../../../models/systemSettings");
@@ -184,29 +184,39 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
     expect(chat).not.toHaveProperty("priority");
   });
 
-  test.each([
-    ["1501", true],
-    ["1500", false],
-  ])("Chat mit maxTokens %s: priority %s", async (envMax, expected) => {
-    process.env.GENERIC_OPEN_AI_MAX_TOKENS = envMax;
-    const { chat } = await agentBodies(makeGeneric, SMALL);
-    expect(chat.max_tokens).toBe(Number(envMax));
-    if (expected) expect(chat.priority).toBe(10);
-    else expect(chat).not.toHaveProperty("priority");
+  test.each(["1501", "8192"])(
+    "D11: Chat mit maxTokens %s und kleiner Eingabe: kein priority",
+    async (envMax) => {
+      process.env.GENERIC_OPEN_AI_MAX_TOKENS = envMax;
+      const { chat } = await agentBodies(makeGeneric, SMALL);
+      expectSentBody(chat, {
+        model: "Chat1",
+        temperature: 0,
+        messages: SMALL,
+        max_tokens: Number(envMax),
+      });
+    }
+  );
+
+  test("D11: Chat mit maxTokens 8192 und großer Eingabe: priority", async () => {
+    process.env.GENERIC_OPEN_AI_MAX_TOKENS = "8192";
+    const { chat } = await agentBodies(makeGeneric, LARGE);
+    expect(chat.max_tokens).toBe(8192);
+    expect(chat.priority).toBe(10);
   });
 
-  test("D6: Stream ohne max_tokens und kleine Eingabe: kein priority", async () => {
+  test("Stream ohne max_tokens und kleine Eingabe: kein priority", async () => {
     const { stream } = await agentBodies(makeGeneric, SMALL);
     expectSentBody(stream, { model: "Chat1", stream: true, messages: SMALL });
   });
 
-  test(`D6: Stream ohne max_tokens und genau ${formatChars(LIMIT)} Zeichen: kein priority`, async () => {
+  test(`Stream ohne max_tokens und genau ${formatChars(LIMIT)} Zeichen: kein priority`, async () => {
     const { stream } = await agentBodies(makeGeneric, EXACT);
     expect(stream).not.toHaveProperty("max_tokens");
     expect(stream).not.toHaveProperty("priority");
   });
 
-  test("D6: Stream ohne max_tokens und große Eingabe: priority", async () => {
+  test("Stream ohne max_tokens und große Eingabe: priority", async () => {
     const { stream } = await agentBodies(makeGeneric, LARGE);
     expectSentBody(stream, {
       model: "Chat1",
@@ -217,7 +227,7 @@ describe("AK-4: Agenten-Provider generic-openai", () => {
   });
 });
 
-describe("AK-4b: Agenten-Provider litellm (ohne max_tokens, D6)", () => {
+describe("AK-4b: Agenten-Provider litellm (ohne max_tokens)", () => {
   test("kleine Eingabe: Chat und Stream ohne priority", async () => {
     process.env[PRIORITY_ENV] = "10";
     const { chat, stream } = await agentBodies(makeLite, SMALL);
@@ -273,11 +283,23 @@ describe("AK-4: LangChain-Weg (LangChainChatModel)", () => {
     expect(body).not.toHaveProperty("priority");
   });
 
-  test("generic-openai mit GENERIC_OPEN_AI_MAX_TOKENS 8192: priority auch bei kleiner Eingabe", async () => {
+  test("D11: generic-openai mit GENERIC_OPEN_AI_MAX_TOKENS 8192 und kleiner Eingabe: kein priority", async () => {
     process.env.GENERIC_OPEN_AI_MAX_TOKENS = "8192";
     const { model, create } = langChainModel("generic-openai");
     await model.invoke("Kurz.");
-    expect(create.mock.calls[0][0].priority).toBe(10);
+    expectSentBody(create.mock.calls[0][0], {
+      ...langChainBodyBefore("generic-openai", "Kurz."),
+      max_tokens: 8192,
+    });
+  });
+
+  test("D11: generic-openai mit GENERIC_OPEN_AI_MAX_TOKENS 8192 und großer Eingabe: priority", async () => {
+    process.env.GENERIC_OPEN_AI_MAX_TOKENS = "8192";
+    const { model, create } = langChainModel("generic-openai");
+    await model.invoke(text(LIMIT + 1));
+    const body = create.mock.calls[0][0];
+    expect(body.max_tokens).toBe(8192);
+    expect(body.priority).toBe(10);
   });
 
   test("AK-4b: litellm ohne max_tokens und kleine Eingabe: kein priority", async () => {
@@ -392,7 +414,7 @@ describe("AK-4: LangChain-Weg über summarize.js", () => {
     process.env[PRIORITY_ENV] = "10";
     // 27.000 Zeichen ergeben drei Stücke von höchstens 10.000 Zeichen: die
     // drei Teilaufrufe bleiben klein. Jede Teilzusammenfassung hat die halbe
-    // Grenze an Zeichen (bei 48.000 also 24.000), deshalb ist der
+    // Grenze an Zeichen (bei 50.000 also 25.000), deshalb ist der
     // abschließende Aufruf mit allen dreien größer als die Grenze.
     // max_tokens 1024 gibt nirgends den Ausschlag.
     const bodies = await summarize(
@@ -460,8 +482,8 @@ describe("NAK-1: ohne gültigen Wert kein priority (Agenten und LangChain)", () 
     ["-1001", "-1001"],
   ])("%s", async (_l, value) => {
     if (value !== undefined) process.env[PRIORITY_ENV] = value;
-    // generic-openai: Eingabe groß und GENERIC_OPEN_AI_MAX_TOKENS 8192, je
-    // für sich genug für priority. Erwartet ist der Body wie vor der Änderung.
+    // generic-openai: Eingabe groß genug für priority, dazu
+    // GENERIC_OPEN_AI_MAX_TOKENS 8192. Erwartet ist der Body wie vor der Änderung.
     process.env.GENERIC_OPEN_AI_MAX_TOKENS = "8192";
     const generic = await agentBodies(makeGeneric, LARGE);
     expectSentBody(generic.chat, {

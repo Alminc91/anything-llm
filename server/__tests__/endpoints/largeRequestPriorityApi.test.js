@@ -1,6 +1,6 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen über die Entwickler-API
-// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2b, NAK-3, HC5):
+// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 3, NAK-3, HC5):
 // Ein `priority` im Body (flach am OpenAI-Endpunkt oder unter `llmOptions`)
 // gelangt nie in den Provider-Body; nur die Regel „groß“ entscheidet.
 // Echte Routen, echte Chat-Handler (OpenAICompatibleChat, ApiChatHandler),
@@ -91,7 +91,11 @@ const { GenericOpenAiLLM } = require("../../utils/AiProviders/genericOpenAi");
 const { apiOpenAICompatibleEndpoints } = require("../../endpoints/api/openai");
 const { apiWorkspaceEndpoints } = require("../../endpoints/api/workspace");
 
+const { INPUT_LIMIT: LIMIT } = require("../helpers/largeRequestPriorityBody");
+
 const PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
+// Groß nur über die Eingabe (D11): eine Nachricht über der Eingabegrenze.
+const LARGE_MESSAGE = "x".repeat(LIMIT + 1);
 const ENV_KEYS = [
   PRIORITY_ENV,
   "GENERIC_OPEN_AI_BASE_PATH",
@@ -274,16 +278,31 @@ describe("NAK-3: POST /v1/openai/chat/completions (Felder flach im Body)", () =>
     expect(body).not.toHaveProperty("priority");
   });
 
-  test("große Anfrage mit priority -10: die Regel setzt 10", async () => {
-    await call({ priority: -10, max_tokens: 4096 });
+  test("D11: kleine Anfrage mit max_tokens 8192 und priority -10: kein priority", async () => {
+    await call({ priority: -10, max_tokens: 8192 });
     const body = providerBody();
-    expect(body.max_tokens).toBe(4096);
+    expect(body.max_tokens).toBe(8192);
+    expect(body).not.toHaveProperty("priority");
+  });
+
+  test("große Anfrage mit priority -10: die Regel setzt 10", async () => {
+    await call({
+      priority: -10,
+      max_tokens: 1024,
+      messages: [{ role: "user", content: LARGE_MESSAGE }],
+    });
+    const body = providerBody();
+    expect(body.max_tokens).toBe(1024);
     expect(body.priority).toBe(10);
   });
 
   test("ohne Variable: priority des Aufrufers wird nie durchgereicht", async () => {
     delete process.env[PRIORITY_ENV];
-    await call({ priority: 5, max_tokens: 4096 });
+    await call({
+      priority: 5,
+      max_tokens: 4096,
+      messages: [{ role: "user", content: LARGE_MESSAGE }],
+    });
     expect(providerBody()).not.toHaveProperty("priority");
   });
 });
@@ -317,8 +336,18 @@ describe("NAK-3: POST /v1/workspace/:slug/chat (Optionen unter llmOptions)", () 
     expect(body).not.toHaveProperty("priority");
   });
 
+  test("D11: kleine Anfrage mit llmOptions.max_tokens 8192: kein priority", async () => {
+    await call(workspaceChat, {
+      llmOptions: { priority: -10, max_tokens: 8192 },
+    });
+    const body = providerBody();
+    expect(body.max_tokens).toBe(8192);
+    expect(body).not.toHaveProperty("priority");
+  });
+
   test("große Anfrage mit llmOptions.priority -10: die Regel setzt 10", async () => {
     await call(workspaceChat, {
+      message: LARGE_MESSAGE,
       llmOptions: { priority: -10, max_tokens: 2048 },
     });
     const body = providerBody();

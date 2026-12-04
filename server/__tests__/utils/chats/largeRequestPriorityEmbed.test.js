@@ -1,11 +1,11 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen über den echten Widget-Pfad
-// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2b, AK-5):
+// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 3, AK-5):
 // streamChatWithForEmbed mit echtem GenericOpenAiLLM, echtem Query-Rewriter
 // und echtem Filter-Normalizer (KIE-480); nur der openai-Client, Datenbank
 // und Vektorsuche sind gemockt. Flottenwerte: max_tokens 1024. Kleine
 // Eingabe: kein priority bei Antwort, Rewrite und Filter; großer Kontext
-// (über der Eingabegrenze, derzeit 48.000 Zeichen): die Antwort schickt
+// (über der Eingabegrenze, derzeit 50.000 Zeichen): die Antwort schickt
 // priority 10.
 // (Test-Gerüst wie genericOpenAiThinkingCallers.test.js)
 

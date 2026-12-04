@@ -1,22 +1,21 @@
 /**
  * Kufer-Fork: Priorität großer Anfragen an OpenAI-kompatible Server per
  * Umgebungsvariable `GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY`
- * (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2c).
+ * (Spezifikation issues/priority-chatbot-vllm.md, Fassung 3).
  *
  * vLLM mit `--scheduling-policy priority` bearbeitet Anfragen mit kleinerer
  * `priority` zuerst (Standard 0). Das KI-RZ bittet, große Anfragen mit
  * `priority: 10` zu schicken, damit kurze Chat-Anfragen mit wartendem Nutzer
  * Vorrang behalten. Kleine Anfragen schicken kein Feld.
  *
- * Eine Anfrage ist groß, wenn
- *  (a) die Zeichen aller Nachrichteninhalte zusammen mehr als
- *      `LARGE_REQUEST_MAX_INPUT_CHARS` sind (Strings und Textteile von
- *      Inhalten als Array; Bildteile zählen nicht), oder
- *  (b) das tatsächlich gesendete `max_tokens` größer als
- *      `LARGE_REQUEST_MAX_TOKENS` ist.
- * Schickt die Anfrage kein `max_tokens`, entscheidet nur (a) (D6). Ein nicht
- * endliches `max_tokens` (NaN, Infinity) steht im JSON-Body als `null` und
- * zählt deshalb ebenso als nicht gesendet: auch dann entscheidet (a).
+ * Eine Anfrage ist groß, wenn die Zeichen aller Nachrichteninhalte zusammen
+ * mehr als `LARGE_REQUEST_MAX_INPUT_CHARS` sind (Strings und Textteile von
+ * Inhalten als Array; Bildteile zählen nicht).
+ *
+ * `max_tokens` zählt bewusst nicht (D11): vLLM reserviert für `max_tokens`
+ * nichts, andere Anfragen bremst vor allem das Einlesen langer Eingaben
+ * (Prefill). Außerdem setzt AnythingLLM `max_tokens` für alle Anfragen
+ * gleich; der Wert sagt also nichts über die einzelne Anfrage.
  *
  * Erlaubt ist eine ganze Zahl von -1000 bis 1000 (Leerzeichen am Rand egal).
  * Ohne Variable, leer, `0` oder ungültig schickt keine Anfrage `priority`;
@@ -30,16 +29,12 @@
  */
 
 const LARGE_REQUEST_PRIORITY_ENV = "GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY";
-// Eingabegrenze für etwa 16k Token (D10, D10b): Messung auf entwicklung am
-// 03.12.2026, deutsche Kurstexte haben 3,15 bis 3,40 Zeichen je Gemma-Token.
-// 16k Token sind also etwa 50.000 bis 54.000 Zeichen; der Faustwert des
-// KI-RZ (60.000 Zeichen, D3) läge bei etwa 19k Token. Nachmessung am
-// 03.12.2026: Kurstext mit 50.000 Zeichen = 16.309 Gemma-Token, 49.000 =
-// 15.985. 48.000 lässt Abstand, damit die Regel ab 16k Token für jede
-// Textart mit mindestens 3,0 Zeichen je Token greift.
-const LARGE_REQUEST_MAX_INPUT_CHARS = 48_000;
-// Ausgabegrenze des KI-RZ: max_tokens über etwa 1500 gilt als groß.
-const LARGE_REQUEST_MAX_TOKENS = 1500;
+// Eingabegrenze für etwa 16k bis 17k Token (D10, D10c): Messung auf
+// entwicklung am 03.12.2026, deutsche Kurstexte haben 3,15 bis 3,40 Zeichen
+// je Gemma-Token; der Faustwert des KI-RZ (60.000 Zeichen, D3) läge bei etwa
+// 19k Token. Nachmessung am 03.12.2026: Kurstext mit 50.000 Zeichen =
+// 16.309 Gemma-Token, 49.000 = 15.985.
+const LARGE_REQUEST_MAX_INPUT_CHARS = 50_000;
 const PRIORITY_MIN = -1000;
 const PRIORITY_MAX = 1000;
 
@@ -92,40 +87,30 @@ function messageContentChars(messages) {
 }
 
 /**
- * Regel „groß“ an den tatsächlich gesendeten Werten.
+ * Regel „groß“ an den tatsächlich gesendeten Nachrichten (nur Eingabe, D11).
  * @param {Array} messages - Nachrichten, wie sie im Body stehen
- * @param {number|null|undefined} [maxTokens] - `max_tokens`, wie es im Body
- *   steht; `undefined`, `null` oder nicht endlich = nicht gesendet, dann
- *   entscheidet nur die Eingabe (D6)
  * @returns {boolean}
  */
-function isLargeRequest(messages, maxTokens) {
-  const outputLimit =
-    maxTokens === undefined || maxTokens === null ? NaN : Number(maxTokens);
-  if (Number.isFinite(outputLimit) && outputLimit > LARGE_REQUEST_MAX_TOKENS)
-    return true;
+function isLargeRequest(messages) {
   return messageContentChars(messages) > LARGE_REQUEST_MAX_INPUT_CHARS;
 }
 
 /**
  * Zusatzfelder für den Provider-Body: `{ priority }` bei großer Anfrage und
  * gültiger Variable, sonst ein leeres Objekt (kein Schlüssel). Zum Einfügen
- * ans Ende des Bodys: `{ ...body, ...largeRequestPriority(messages, max_tokens) }`.
+ * ans Ende des Bodys: `{ ...body, ...largeRequestPriority(messages) }`.
  * @param {Array} messages - Nachrichten, wie sie im Body stehen (nur gelesen)
- * @param {number|null|undefined} [maxTokens] - gesendetes `max_tokens`;
- *   weglassen, wenn die Anfrage keines schickt
  * @returns {{priority: number}|{}}
  */
-function largeRequestPriority(messages, maxTokens) {
+function largeRequestPriority(messages) {
   const priority = envLargeRequestPriority();
   if (priority === undefined) return {};
-  return isLargeRequest(messages, maxTokens) ? { priority } : {};
+  return isLargeRequest(messages) ? { priority } : {};
 }
 
 module.exports = {
   LARGE_REQUEST_PRIORITY_ENV,
   LARGE_REQUEST_MAX_INPUT_CHARS,
-  LARGE_REQUEST_MAX_TOKENS,
   largeRequestPriority,
   isLargeRequest,
   messageContentChars,
