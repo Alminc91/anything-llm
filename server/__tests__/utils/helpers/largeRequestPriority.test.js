@@ -1,7 +1,8 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen per GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY
-// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 2c): der gemeinsame
-// Helfer für alle sechs Stellen. Geprüft werden Regel „groß“ (HC3), Wert der
+// (Spezifikation issues/priority-chatbot-vllm.md, Fassung 3): der gemeinsame
+// Helfer für alle sechs Stellen. Geprüft werden Regel „groß“ (HC3, nur
+// Eingabe nach D11), Wert der
 // Variablen (HC1, HC2, AK-7, NAK-1), Warnung (NAK-2), unveränderte Nachrichten
 // (NAK-5) und die Beispielzeile in beiden .env.example.
 
@@ -31,6 +32,8 @@ function messagesWithChars(chars) {
 }
 
 const SMALL = [{ role: "user", content: "Wann beginnt der Kurs?" }];
+// Ausgabegrenze wie auf entwicklung und intern (GENERIC_OPEN_AI_MAX_TOKENS).
+const LARGE_MAX_TOKENS = 8192;
 
 beforeAll(() => {
   saved = process.env[ENV];
@@ -50,12 +53,12 @@ afterEach(() => {
 });
 
 describe("Konstanten der Regel „groß“ (HC3)", () => {
-  test("Grenzen als benannte Konstanten", () => {
+  test("Eingabegrenze als benannte Konstante, keine Ausgabegrenze", () => {
     const helper = loadHelper();
-    // D10b (03.12.2026): 48.000 Zeichen (vorher 60.000, dann 50.000),
-    // Kurstext gemessen etwa 15,2k Token.
-    expect(helper.LARGE_REQUEST_MAX_INPUT_CHARS).toBe(48_000);
-    expect(helper.LARGE_REQUEST_MAX_TOKENS).toBe(1500);
+    // D10c (04.12.2026): 50.000 Zeichen, Kurstext gemessen 16.309 Token.
+    expect(helper.LARGE_REQUEST_MAX_INPUT_CHARS).toBe(50_000);
+    // D11: max_tokens zählt nicht, also auch keine Grenze dafür.
+    expect(helper).not.toHaveProperty("LARGE_REQUEST_MAX_TOKENS");
     expect(helper.LARGE_REQUEST_PRIORITY_ENV).toBe(ENV);
   });
 });
@@ -63,44 +66,30 @@ describe("Konstanten der Regel „groß“ (HC3)", () => {
 describe("isLargeRequest: Regel „groß“ (HC3)", () => {
   // Grenzfall aus AK-1 mit festen Zahlen; alle anderen Tests leiten ihre
   // Werte aus LARGE_REQUEST_MAX_INPUT_CHARS ab.
-  test("AK-1: genau 48.000 Zeichen nicht groß, 48.001 groß", () => {
+  test("AK-1: genau 50.000 Zeichen nicht groß, 50.001 groß", () => {
     const { isLargeRequest } = loadHelper();
-    expect(isLargeRequest(messagesWithChars(48_000), 1024)).toBe(false);
-    expect(isLargeRequest(messagesWithChars(48_001), 1024)).toBe(true);
+    expect(isLargeRequest(messagesWithChars(50_000))).toBe(false);
+    expect(isLargeRequest(messagesWithChars(50_001))).toBe(true);
   });
 
-  test("AK-2: max_tokens 1500 nicht groß, 1501 groß", () => {
+  test("D11: kurze Eingabe mit max_tokens 8192 ist nicht groß", () => {
     const { isLargeRequest } = loadHelper();
-    expect(isLargeRequest(SMALL, 1500)).toBe(false);
-    expect(isLargeRequest(SMALL, 1501)).toBe(true);
+    expect(isLargeRequest(SMALL, LARGE_MAX_TOKENS)).toBe(false);
   });
 
-  // D6 (Fassung 2c): ohne max_tokens entscheidet nur die Eingabe.
+  // D11 (Fassung 3): nur die Eingabe zählt. Ein zweites Argument (wie das
+  // frühere max_tokens) ändert nichts, egal welcher Wert.
   test.each([
     ["undefined", undefined],
     ["null", null],
-  ])("D6: kein max_tokens (%s): nur die Eingabe zählt", (_label, maxTokens) => {
-    const { isLargeRequest } = loadHelper();
-    expect(isLargeRequest(SMALL, maxTokens)).toBe(false);
-    expect(isLargeRequest(messagesWithChars(LIMIT), maxTokens)).toBe(false);
-    expect(isLargeRequest(messagesWithChars(LIMIT + 1), maxTokens)).toBe(true);
-  });
-
-  test("D6: Aufruf ohne zweites Argument wie kein max_tokens", () => {
-    const { isLargeRequest } = loadHelper();
-    expect(isLargeRequest(SMALL)).toBe(false);
-    expect(isLargeRequest(messagesWithChars(LIMIT + 1))).toBe(true);
-  });
-
-  // Nicht endliche Werte erscheinen im JSON-Body als null, also wie kein
-  // max_tokens: nur die Eingabe entscheidet, die Prüfung entfällt nie.
-  test.each([
+    ["1024", 1024],
+    ["1501", 1501],
+    ["8192", LARGE_MAX_TOKENS],
     ["NaN", NaN],
     ["Infinity", Infinity],
-    ["-Infinity", -Infinity],
-    ["String abc", "abc"],
+    ["String 1501", "1501"],
   ])(
-    "nicht endliches max_tokens (%s): nur die Eingabe zählt",
+    "D11: max_tokens %s ändert nichts, nur die Eingabe zählt",
     (_l, maxTokens) => {
       const { isLargeRequest } = loadHelper();
       expect(isLargeRequest(SMALL, maxTokens)).toBe(false);
@@ -110,12 +99,6 @@ describe("isLargeRequest: Regel „groß“ (HC3)", () => {
       );
     }
   );
-
-  test("max_tokens als Zahl im String zählt wie die Zahl", () => {
-    const { isLargeRequest } = loadHelper();
-    expect(isLargeRequest(SMALL, "1501")).toBe(true);
-    expect(isLargeRequest(SMALL, "1500")).toBe(false);
-  });
 
   test("AK-3: Textteile eines Arrays zählen, Bildteile nicht", () => {
     const { isLargeRequest, messageContentChars } = loadHelper();
@@ -133,8 +116,8 @@ describe("isLargeRequest: Regel „groß“ (HC3)", () => {
     ];
     const textChars = LIMIT - systemChars;
     expect(messageContentChars(withParts(textChars))).toBe(LIMIT);
-    expect(isLargeRequest(withParts(textChars), 1024)).toBe(false);
-    expect(isLargeRequest(withParts(textChars + 1), 1024)).toBe(true);
+    expect(isLargeRequest(withParts(textChars))).toBe(false);
+    expect(isLargeRequest(withParts(textChars + 1))).toBe(true);
   });
 
   test("mehrere Textteile werden addiert", () => {
@@ -169,7 +152,7 @@ describe("isLargeRequest: Regel „groß“ (HC3)", () => {
   });
 });
 
-describe("largeRequestPriority(messages, max_tokens)", () => {
+describe("largeRequestPriority(messages)", () => {
   test.each([
     ["10", 10],
     ["5", 5],
@@ -180,7 +163,7 @@ describe("largeRequestPriority(messages, max_tokens)", () => {
   ])("AK-7: Wert %j ergibt priority %d bei großer Anfrage", (value, number) => {
     setEnv(value);
     const { largeRequestPriority } = loadHelper();
-    const extra = largeRequestPriority(SMALL, 2048);
+    const extra = largeRequestPriority(messagesWithChars(LIMIT + 1));
     expect(extra).toEqual({ priority: number });
     expect(typeof extra.priority).toBe("number");
   });
@@ -188,32 +171,24 @@ describe("largeRequestPriority(messages, max_tokens)", () => {
   test("kleine Anfrage: leeres Objekt, auch mit gültiger Variable", () => {
     setEnv("10");
     const { largeRequestPriority } = loadHelper();
-    expect(largeRequestPriority(SMALL, 1024)).toEqual({});
-    expect(largeRequestPriority(messagesWithChars(LIMIT), 1500)).toEqual({});
-  });
-
-  test("große Anfrage durch Eingabe oder durch max_tokens", () => {
-    setEnv("10");
-    const { largeRequestPriority } = loadHelper();
-    expect(largeRequestPriority(messagesWithChars(LIMIT + 1), 1024)).toEqual({
-      priority: 10,
-    });
-    expect(largeRequestPriority(SMALL, 1501)).toEqual({ priority: 10 });
-  });
-
-  test("D6: ohne max_tokens nur bei großer Eingabe priority", () => {
-    setEnv("10");
-    const { largeRequestPriority } = loadHelper();
     expect(largeRequestPriority(SMALL)).toEqual({});
-    expect(largeRequestPriority(SMALL, null)).toEqual({});
     expect(largeRequestPriority(messagesWithChars(LIMIT))).toEqual({});
-    expect(largeRequestPriority(messagesWithChars(LIMIT + 1))).toEqual({
-      priority: 10,
-    });
-    expect(largeRequestPriority(SMALL, Infinity)).toEqual({});
-    expect(
-      largeRequestPriority(messagesWithChars(LIMIT + 1), Infinity)
-    ).toEqual({
+  });
+
+  test("D11: max_tokens 8192 bei kurzer Eingabe schickt kein Feld", () => {
+    setEnv("10");
+    const { largeRequestPriority } = loadHelper();
+    expect(largeRequestPriority(SMALL, LARGE_MAX_TOKENS)).toEqual({});
+    expect(largeRequestPriority(messagesWithChars(LIMIT), 1501)).toEqual({});
+  });
+
+  test("D11: große Eingabe schickt priority, unabhängig von max_tokens", () => {
+    setEnv("10");
+    const { largeRequestPriority } = loadHelper();
+    const large = messagesWithChars(LIMIT + 1);
+    expect(largeRequestPriority(large)).toEqual({ priority: 10 });
+    expect(largeRequestPriority(large, 256)).toEqual({ priority: 10 });
+    expect(largeRequestPriority(large, LARGE_MAX_TOKENS)).toEqual({
       priority: 10,
     });
   });
@@ -234,18 +209,16 @@ describe("largeRequestPriority(messages, max_tokens)", () => {
   ])("NAK-1: %s ergibt nie priority, auch bei großer Anfrage", (_l, value) => {
     setEnv(value);
     const { largeRequestPriority } = loadHelper();
-    expect(largeRequestPriority(messagesWithChars(LIMIT + 1), 8192)).toEqual(
-      {}
-    );
     expect(largeRequestPriority(messagesWithChars(LIMIT + 1))).toEqual({});
   });
 
   test("Variable wird je Anfrage gelesen (Änderung wirkt ohne Neuladen)", () => {
     const { largeRequestPriority } = loadHelper();
+    const large = messagesWithChars(LIMIT + 1);
     setEnv("10");
-    expect(largeRequestPriority(SMALL, 2048)).toEqual({ priority: 10 });
+    expect(largeRequestPriority(large)).toEqual({ priority: 10 });
     setEnv("");
-    expect(largeRequestPriority(SMALL, 2048)).toEqual({});
+    expect(largeRequestPriority(large)).toEqual({});
   });
 
   test("NAK-5: Nachrichten bleiben unverändert (Referenz und Inhalt)", () => {
@@ -266,7 +239,7 @@ describe("largeRequestPriority(messages, max_tokens)", () => {
     const parts = messages[1].content;
     Object.freeze(messages);
     messages.forEach((m) => Object.freeze(m));
-    largeRequestPriority(messages, 1024);
+    largeRequestPriority(messages);
     expect(messages).toEqual(before);
     expect(messages[0]).toBe(firstMessage);
     expect(messages[1].content).toBe(parts);
@@ -304,7 +277,7 @@ describe("NAK-2: ungültiger Wert warnt höchstens einmal je Prozess", () => {
       setEnv(value);
       const { largeRequestPriority } = loadHelper();
       largeRequestPriority(SMALL);
-      largeRequestPriority(messagesWithChars(LIMIT + 1), 1024);
+      largeRequestPriority(messagesWithChars(LIMIT + 1));
       expect(warnings()).toHaveLength(0);
     });
   });
@@ -313,7 +286,7 @@ describe("NAK-2: ungültiger Wert warnt höchstens einmal je Prozess", () => {
     jest.isolateModules(() => {
       setEnv("abc");
       const { largeRequestPriority } = loadHelper();
-      expect(largeRequestPriority(SMALL, 1024)).toEqual({});
+      expect(largeRequestPriority(SMALL)).toEqual({});
       expect(warnings()).toHaveLength(1);
     });
   });

@@ -1,8 +1,9 @@
 /* eslint-env jest, node */
 // Priorität großer Anfragen per GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY im
 // Body der LLM-Provider (Spezifikation issues/priority-chatbot-vllm.md,
-// Fassung 2c): GenericOpenAiLLM und LiteLLM, je getChatCompletion und
+// Fassung 3): GenericOpenAiLLM und LiteLLM, je getChatCompletion und
 // streamGetChatCompletion (AK-1 bis AK-3, AK-4b, AK-7, NAK-1, NAK-4, NAK-5).
+// Nach D11 zählt nur die Eingabe, max_tokens gibt nie den Ausschlag.
 // Der openai-Client wird gemockt; geprüft wird exakt der Body, der an
 // `chat.completions.create` übergeben wird.
 
@@ -166,52 +167,67 @@ describe("GenericOpenAiLLM", () => {
     });
   });
 
-  describe("AK-2: max_tokens über 1500", () => {
-    test.each([
-      [1501, true],
-      [1500, false],
-    ])(
-      "max_tokens %d vom Aufrufer: priority %s",
-      async (maxTokens, expected) => {
+  describe("D11: max_tokens gibt nie den Ausschlag", () => {
+    test.each([1501, 8192])(
+      "max_tokens %d vom Aufrufer, kurze Eingabe: kein priority, Body wie bisher",
+      async (maxTokens) => {
         process.env[PRIORITY_ENV] = "10";
         const { sync, stream } = await sentBodies(makeGeneric, SMALL, {
           temperature: 0.3,
           max_tokens: maxTokens,
         });
-        for (const body of [sync, stream]) {
-          expect(body.max_tokens).toBe(maxTokens);
-          if (expected) expect(body.priority).toBe(10);
-          else expect(body).not.toHaveProperty("priority");
-        }
+        expectSentBody(sync, {
+          model: "Chat1",
+          messages: SMALL,
+          temperature: 0.3,
+          max_tokens: maxTokens,
+        });
+        expectSentBody(stream, {
+          model: "Chat1",
+          stream: true,
+          messages: SMALL,
+          temperature: 0.3,
+          max_tokens: maxTokens,
+        });
       }
     );
 
-    test.each([
-      ["1501", true],
-      ["1500", false],
-      ["8192", true],
-      ["1024", false],
-    ])(
-      "GENERIC_OPEN_AI_MAX_TOKENS=%s (Instanz-Standard): priority %s",
-      async (envMax, expected) => {
+    test.each(["1501", "8192"])(
+      "GENERIC_OPEN_AI_MAX_TOKENS=%s (Instanz-Standard), kurze Eingabe: kein priority",
+      async (envMax) => {
         process.env[PRIORITY_ENV] = "10";
         process.env.GENERIC_OPEN_AI_MAX_TOKENS = envMax;
         const { sync, stream } = await sentBodies(makeGeneric, SMALL);
         for (const body of [sync, stream]) {
           expect(body.max_tokens).toBe(Number(envMax));
-          if (expected) expect(body.priority).toBe(10);
-          else expect(body).not.toHaveProperty("priority");
+          expect(body).not.toHaveProperty("priority");
         }
       }
     );
 
-    test("max_tokens des Aufrufers zählt, nicht der Instanz-Standard", async () => {
+    test.each([256, 1024, 8192])(
+      `große Eingabe (${formatChars(LIMIT + 1)} Zeichen) mit max_tokens %d: priority`,
+      async (maxTokens) => {
+        process.env[PRIORITY_ENV] = "10";
+        const messages = messagesWithChars(LIMIT + 1);
+        const { sync, stream } = await sentBodies(makeGeneric, messages, {
+          temperature: 0.3,
+          max_tokens: maxTokens,
+        });
+        for (const body of [sync, stream]) {
+          expect(body.max_tokens).toBe(maxTokens);
+          expect(body.priority).toBe(10);
+        }
+      }
+    );
+
+    test(`Instanz-Standard 8192, genau ${formatChars(LIMIT)} Zeichen: kein priority`, async () => {
       process.env[PRIORITY_ENV] = "10";
       process.env.GENERIC_OPEN_AI_MAX_TOKENS = "8192";
-      const { sync, stream } = await sentBodies(makeGeneric, SMALL, {
-        temperature: 0.3,
-        max_tokens: 1000,
-      });
+      const { sync, stream } = await sentBodies(
+        makeGeneric,
+        messagesWithChars(LIMIT)
+      );
       expect(sync).not.toHaveProperty("priority");
       expect(stream).not.toHaveProperty("priority");
     });
@@ -244,10 +260,11 @@ describe("GenericOpenAiLLM", () => {
     [" 3 ", 3],
   ])("AK-7: Wert %j geht unverändert als Zahl durch", async (value, number) => {
     process.env[PRIORITY_ENV] = value;
-    const { sync, stream } = await sentBodies(makeGeneric, SMALL, {
-      temperature: 0.3,
-      max_tokens: 4096,
-    });
+    const { sync, stream } = await sentBodies(
+      makeGeneric,
+      messagesWithChars(LIMIT + 1),
+      { temperature: 0.3, max_tokens: 4096 }
+    );
     expect(sync.priority).toBe(number);
     expect(stream.priority).toBe(number);
   });
@@ -261,10 +278,11 @@ describe("GenericOpenAiLLM", () => {
       top_p: 0.8,
       chat_template_kwargs: { reasoning_budget: 512 },
     };
-    const { sync } = await sentBodies(makeGeneric, SMALL, options);
+    const messages = messagesWithChars(LIMIT + 1);
+    const { sync } = await sentBodies(makeGeneric, messages, options);
     expectSentBody(sync, {
       model: "Chat1",
-      messages: SMALL,
+      messages,
       temperature: 0.3,
       max_tokens: 4096,
       top_p: 0.8,
@@ -275,7 +293,7 @@ describe("GenericOpenAiLLM", () => {
 });
 
 describe("LiteLLM (AK-4b)", () => {
-  // LiteLLM schickt kein max_tokens: nach D6 entscheidet nur die Eingabe.
+  // LiteLLM schickt kein max_tokens; die Regel zählt ohnehin nur die Eingabe.
   test("kleine Eingabe ohne max_tokens: kein priority, Body wie bisher", async () => {
     process.env[PRIORITY_ENV] = "10";
     const { sync, stream } = await sentBodies(makeLiteLLM, SMALL);
@@ -341,7 +359,7 @@ describe("NAK-1: ohne gültigen Wert ist der Body wie vor der Änderung", () => 
     ["-1001", "-1001"],
   ])("%s: Body bei großer Anfrage wie vor der Änderung", async (_l, value) => {
     if (value !== undefined) process.env[PRIORITY_ENV] = value;
-    // Eingabe und max_tokens wären je für sich groß genug für priority.
+    // Die Eingabe wäre groß genug für priority.
     const messages = messagesWithChars(LIMIT + 1);
     const generic = await sentBodies(makeGeneric, messages, {
       temperature: 0.3,
