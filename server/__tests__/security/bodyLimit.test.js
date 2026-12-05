@@ -159,6 +159,54 @@ function post(route, body, contentType = "application/json") {
   });
 }
 
+/**
+ * Schickt einen JSON-Body von `length` Bytes, Stück für Stück aus einem
+ * Puffer von 1 MB (wenig Speicher beim Senden). Über der Grenze lehnt der
+ * Parser anhand von Content-Length ab, liest den Rest nur noch ab und
+ * verwirft ihn; erst danach kommt die Antwort.
+ * Der Body ist kein gültiges JSON (der String endet nicht).
+ * @returns {Promise<{status: number, text: string}>}
+ */
+function streamBody(route, length) {
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      host: "127.0.0.1",
+      port,
+      path: route,
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": length },
+    });
+    request.on("response", (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () =>
+        resolve({
+          status: response.statusCode,
+          text: Buffer.concat(chunks).toString("utf8"),
+        })
+      );
+    });
+    request.on("error", (error) =>
+      error.code === "EPIPE" || error.code === "ECONNRESET"
+        ? null
+        : reject(error)
+    );
+    const head = Buffer.from('{"textContent": "');
+    const block = Buffer.alloc(MB, "x");
+    let sent = 0;
+    const writeMore = () => {
+      while (sent < length) {
+        const piece =
+          sent === 0 ? head : block.subarray(0, Math.min(MB, length - sent));
+        sent += piece.length;
+        if (!request.write(piece)) return request.once("drain", writeMore);
+      }
+      request.end();
+    };
+    writeMore();
+  });
+}
+
 /** Eine Frage wie aus dem Widget (Text oder JSON) mit n Zeichen. */
 const question = (length) =>
   JSON.stringify({
@@ -244,4 +292,26 @@ describe("Body-Grenze 1 MB für /api/embed (c729bf480)", () => {
     expect(response.status).toBe(200);
     expect(json(response).length).toBeGreaterThan(5 * MB);
   });
+});
+
+describe("Body-Grenze 500 MB für alle übrigen Routen (0448b8357)", () => {
+  // Vorher puffert der Server den ganzen Body (über 500 MB im Speicher)
+  // und antwortet 400, weil das JSON nicht endet.
+  test("global_500mb: Body über 500 MB bekommt 413, ohne gepuffert zu werden", async () => {
+    const response = await streamBody(
+      "/api/v1/document/raw-text",
+      500 * MB + 1
+    );
+    expect(response.status).toBe(413);
+    expect(JSON.parse(response.text)).toEqual({
+      error: "Request payload too large.",
+    });
+
+    // Der Server läuft weiter
+    const next = await post(
+      "/api/v1/document/raw-text",
+      JSON.stringify({ textContent: "Kurs 4711" })
+    );
+    expect(next.status).toBe(200);
+  }, 60_000);
 });
