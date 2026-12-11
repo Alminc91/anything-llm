@@ -214,7 +214,7 @@ function systemEndpoints(app) {
             },
             existingUser?.id
           );
-          response.status(200).json({
+          response.status(401).json({
             user: null,
             valid: false,
             token: null,
@@ -232,7 +232,7 @@ function systemEndpoints(app) {
             },
             existingUser?.id
           );
-          response.status(200).json({
+          response.status(401).json({
             user: null,
             valid: false,
             token: null,
@@ -250,7 +250,7 @@ function systemEndpoints(app) {
             },
             existingUser?.id
           );
-          response.status(200).json({
+          response.status(401).json({
             user: null,
             valid: false,
             token: null,

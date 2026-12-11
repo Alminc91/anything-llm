@@ -6,6 +6,11 @@
 // bcrypt-Vergleich, damit die Antwortzeit nichts verrät. Dasselbe gilt für
 // die Kontowiederherstellung.
 //
+// AK-27 (e3f95ac35): Fehlgeschlagene Anmeldungen im Mehrbenutzermodus
+// antworten mit Status 401 statt 200, wie schon im Einbenutzermodus. Die
+// Login-Seite zeigt die Meldung weiter an
+// (frontend/__tests__/loginFailedStatus.test.mjs).
+//
 // Geprüft wird gegen die echten Routen (siehe endpoints/support/routeHarness).
 jest.mock("../../utils/prisma", () =>
   require("../endpoints/support/routeHarness").createFakePrisma()
@@ -166,5 +171,52 @@ describe("gleiche_antwort (AK-16)", () => {
     expect(result.statusCode).toBe(400);
     expect(result.body.message).toBe("Invalid recovery codes.");
     expect(compareSpy).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("status_401 (AK-27)", () => {
+  const FAILED = {
+    user: null,
+    valid: false,
+    token: null,
+    message: "[001] Invalid login credentials.",
+  };
+
+  test("unbekannter Benutzer: 401 mit der einheitlichen Meldung", async () => {
+    const result = await invoke(requestToken, {
+      body: { username: "unbekannt", password: "falsch" },
+    });
+    expect(result.statusCode).toBe(401);
+    expect(result.body).toEqual(FAILED);
+  });
+
+  test("falsches Passwort: 401 mit der einheitlichen Meldung", async () => {
+    seedUser("bekannt");
+    const result = await invoke(requestToken, {
+      body: { username: "bekannt", password: "falsch" },
+    });
+    expect(result.statusCode).toBe(401);
+    expect(result.body).toEqual(FAILED);
+  });
+
+  test("gesperrtes Konto mit richtigem Passwort: 401, kein Token", async () => {
+    seedUser("gesperrt", { suspended: 1 });
+    const result = await invoke(requestToken, {
+      body: { username: "gesperrt", password: PASSWORD },
+    });
+    expect(result.statusCode).toBe(401);
+    expect(result.body).toEqual({
+      ...FAILED,
+      message: "[004] Account suspended by admin.",
+    });
+  });
+
+  test("richtige Zugangsdaten: 200 wie bisher", async () => {
+    seedUser("bekannt");
+    const result = await invoke(requestToken, {
+      body: { username: "bekannt", password: PASSWORD },
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.body.valid).toBe(true);
   });
 });
