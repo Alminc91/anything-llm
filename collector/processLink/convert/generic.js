@@ -16,6 +16,9 @@ const {
 const RuntimeSettings = require("../../utils/runtimeSettings");
 const { tableRowsToText } = require("./tableRows");
 
+const FETCH_TIMEOUT_MS = 30_000;
+const MAX_PAGE_BYTES = 10 * 1024 * 1024;
+
 /**
  * Scrape a generic URL and return the content in the specified format
  * @param {Object} config - The configuration object
@@ -341,7 +344,7 @@ async function getPageContent({ link, captureAs = "text", headers = {} }) {
   }
 
   try {
-    const pageText = await fetch(link, {
+    const response = await fetch(link, {
       method: "GET",
       headers: {
         "Content-Type": "text/plain",
@@ -349,13 +352,51 @@ async function getPageContent({ link, captureAs = "text", headers = {} }) {
           "KuferBot/1.0 (Chatbot-Collector; +https://www.kufer.de/bot)",
         ...validatedHeaders(headers),
       },
-    }).then((res) => res.text());
-    return pageText;
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    return await readResponseText(response);
   } catch (error) {
     console.error("getPageContent failed to be fetched by any method.", error);
   }
 
   return null;
+}
+
+// Text-like types the fetch fallback reads. Script types are text too, but are
+// refused so a page cannot put raw code into the agent's context.
+const READABLE_CONTENT_TYPE =
+  /^text\/(?!(x-)?(java|ecma)script$)|[+/](xml|json)$/;
+
+/**
+ * Read a fetched page as text, only if it is a text type and no larger than MAX_PAGE_BYTES.
+ * (Upstream: readPageText; im Fork heißt so schon der Seitentext aus dem Browser.)
+ * @param {Response} response
+ * @returns {Promise<string>}
+ */
+async function readResponseText(response) {
+  try {
+    const contentType =
+      response.headers
+        .get("Content-Type")
+        ?.toLowerCase()
+        .split(";")[0]
+        .trim() || null;
+    if (contentType && !READABLE_CONTENT_TYPE.test(contentType))
+      throw new Error(`Unsupported content type ${contentType}`);
+    if (Number(response.headers.get("Content-Length")) > MAX_PAGE_BYTES)
+      throw new Error("Page is too large");
+
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > MAX_PAGE_BYTES) throw new Error("Page is too large");
+      chunks.push(chunk);
+    }
+    return new TextDecoder().decode(Buffer.concat(chunks));
+  } finally {
+    await response.body?.cancel().catch(() => {});
+  }
 }
 
 module.exports = {
