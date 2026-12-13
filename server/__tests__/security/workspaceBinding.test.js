@@ -4,7 +4,9 @@
 // - AK-8 (Upstream 7908c1037, GHSA-2qmm-82f7-8qj5): Bewertung nur auf eigene
 //   Chats.
 // - AK-9 (Upstream 4f3f77119, GHSA-jwqg-jfg3-x5vv): Sprachausgabe nur für
-//   eigene Chats, auch nicht aus dem Zwischenspeicher.
+//   eigene Chats, auch nicht aus dem Zwischenspeicher. F1: dieselbe Prüfung
+//   für die fork-eigene Route tts-stream, die das Sitzungstoken auch als
+//   URL-Parameter annimmt (Audio-Element im Browser).
 // - NAK-5: Instanzen ohne Mehrbenutzermodus (Chats mit user_id null) werden
 //   von keiner der neuen Prüfungen abgewiesen.
 //
@@ -42,11 +44,16 @@ const routes = collectRoutes(workspaceEndpoints);
 const ROUTE = {
   feedback: routes["POST /workspace/:slug/chat-feedback/:chatId"],
   tts: routes["GET /workspace/:slug/tts/:chatId"],
+  ttsStream: routes["GET /workspace/:slug/tts-stream/:chatId"],
 };
 
 const AUDIO = Buffer.from("audio-der-antwort");
+const STREAMED_AUDIO = Buffer.from("gestreamtes-audio");
 const ttsProvider = {
   ttsBuffer: jest.fn(async () => AUDIO),
+  ttsStream: jest.fn(async (_text, response) => {
+    response.write(STREAMED_AUDIO.toString());
+  }),
 };
 
 // Der Zwischenspeicher der Sprachausgabe lebt so lange wie die registrierten
@@ -59,6 +66,7 @@ beforeEach(() => {
   jest.spyOn(console, "error").mockImplementation(() => {});
   jest.spyOn(console, "log").mockImplementation(() => {});
   ttsProvider.ttsBuffer.mockClear();
+  ttsProvider.ttsStream.mockClear();
   getTTSProvider.mockReturnValue(ttsProvider);
   workspaceCounter += 1;
   workspace = prisma.__seed("workspaces", {
@@ -100,6 +108,13 @@ const requestTts = (chat, token) =>
   invokeAudio(ROUTE.tts, {
     params: { slug: workspace.slug, chatId: String(chat.id) },
     token,
+  });
+
+/** tts-stream mit Token im Header oder, wie das Audio-Element, als ?token= */
+const requestTtsStream = (chat, token, { viaQuery = false } = {}) =>
+  invokeAudio(ROUTE.ttsStream, {
+    params: { slug: workspace.slug, chatId: String(chat.id) },
+    ...(viaQuery ? { query: token ? { token } : {} } : { token }),
   });
 
 function seedChat(userId) {
@@ -217,6 +232,48 @@ describe("tts_besitzer (AK-9)", () => {
     expect(result.audio).toEqual(AUDIO);
     expect(ttsProvider.ttsBuffer).toHaveBeenCalledWith("Ja, dienstags.");
   });
+
+  test("tts-stream (F1): Nutzer 2 erhält für den Chat von Nutzer 1 kein Audio, weder mit Token im Header noch als URL-Parameter", async () => {
+    setMultiUserMode(prisma, true);
+    const owner = createUser(prisma, "default", [workspace.id]);
+    const other = createUser(prisma, "default", [workspace.id]);
+    const chat = seedChat(owner.id);
+
+    for (const viaQuery of [false, true]) {
+      const result = await requestTtsStream(chat, other.token, { viaQuery });
+      expect(result.statusCode).toBe(404);
+      expect(result.audio).toBeNull();
+    }
+    expect(ttsProvider.ttsStream).not.toHaveBeenCalled();
+    expect(ttsProvider.ttsBuffer).not.toHaveBeenCalled();
+  });
+
+  test("tts-stream (F1): nicht vorhandener Chat: 404 statt Serverfehler", async () => {
+    setMultiUserMode(prisma, true);
+    const owner = createUser(prisma, "default", [workspace.id]);
+
+    const result = await requestTtsStream({ id: 999 }, owner.token);
+
+    expect(result.statusCode).toBe(404);
+    expect(result.audio).toBeNull();
+  });
+
+  test("tts-stream (F1): Nutzer 1 erhält den Audio-Strom seines Chats unverändert, auch mit Token als URL-Parameter", async () => {
+    setMultiUserMode(prisma, true);
+    const owner = createUser(prisma, "default", [workspace.id]);
+    const chat = seedChat(owner.id);
+
+    for (const viaQuery of [false, true]) {
+      const result = await requestTtsStream(chat, owner.token, { viaQuery });
+      expect(result.statusCode).toBe(200);
+      expect(result.headers["Content-Type"]).toBe("audio/mpeg");
+      expect(result.audio).toEqual(STREAMED_AUDIO);
+    }
+    expect(ttsProvider.ttsStream).toHaveBeenCalledWith(
+      "Ja, dienstags.",
+      expect.anything()
+    );
+  });
 });
 
 describe("ohne_mehrbenutzer (NAK-5)", () => {
@@ -238,5 +295,15 @@ describe("ohne_mehrbenutzer (NAK-5)", () => {
 
     expect(result.statusCode).toBe(200);
     expect(result.audio).toEqual(AUDIO);
+  });
+
+  test("tts-stream ohne Mehrbenutzermodus (user_id null) liefert den Audio-Strom", async () => {
+    setMultiUserMode(prisma, false);
+    const chat = seedChat(null);
+
+    const result = await requestTtsStream(chat, null);
+
+    expect(result.statusCode).toBe(200);
+    expect(result.audio).toEqual(STREAMED_AUDIO);
   });
 });

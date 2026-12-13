@@ -652,11 +652,16 @@ function workspaceEndpoints(app) {
       try {
         const { chatId } = request.params;
         const workspace = response.locals.workspace;
+        // UP-01a F1: same ownership check as /tts/:chatId. Without multi-user
+        // mode there is no user, user_id stays unfiltered (undefined).
+        const user = await userFromSession(request, response);
         const wsChat = await WorkspaceChats.get({
           id: Number(chatId),
           workspaceId: workspace.id,
+          user_id: user?.id,
         });
 
+        if (!wsChat) return response.sendStatus(404);
         const text = safeJsonParse(wsChat.response, null)?.text;
         if (!text) return response.sendStatus(204).end();
 
