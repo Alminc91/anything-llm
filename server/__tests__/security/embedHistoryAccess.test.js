@@ -7,6 +7,9 @@
 // als UUID. Von der eingetragenen Domain mit gültiger Sitzung bleibt alles
 // wie bisher.
 // - GET und DELETE /embed/:embedId/:sessionId (Verlauf, „Neuer Chat“)
+// - F2, fork-eigene Routen: GET /embed/:embedId/:sessionId/conversations
+//   („Frühere Chats“, KIE-503) und POST /embed/:embedId/:sessionId/feedback
+//   (Bewertung, KIE-504). Die Sprach-Routen des Widgets gehören nicht dazu.
 //
 // Echte Routen, echte Modelle, echte SQLite-Datei
 // (helpers/sqliteTestDatabase.js).
@@ -38,6 +41,8 @@ const {
 } = require("../helpers/sqliteTestDatabase");
 const { collectRoutes, invoke } = require("../endpoints/support/routeHarness");
 const { embeddedEndpoints } = require("../../endpoints/embed");
+const { EmbedChats } = require("../../models/embedChats");
+const { MessageLedger } = require("../../models/messageLedger");
 
 // Der erste Test jeder Datei erzeugt die Vorlage mit `prisma migrate deploy`.
 jest.setTimeout(60000);
@@ -61,11 +66,15 @@ function call(route, { origin = ORIGIN, params, body, query } = {}) {
 
 const READ = "GET /embed/:embedId/:sessionId";
 const RESET = "DELETE /embed/:embedId/:sessionId";
+const CONVERSATIONS = "GET /embed/:embedId/:sessionId/conversations";
+const FEEDBACK = "POST /embed/:embedId/:sessionId/feedback";
 
 let db;
 let workspace;
 let embed;
 beforeEach(async () => {
+  MessageLedger._resetCache();
+  EmbedChats._resetFeedbackLimits();
   process.env = { ...originalEnv };
   delete process.env[SWITCH];
   db = await createTestDatabase();
@@ -178,5 +187,91 @@ describe("Verlauf und Löschen (GET/DELETE /embed/:embedId/:sessionId)", () => {
 
     delete process.env[SWITCH];
     expect((await call(READ, { params: params() })).statusCode).toBe(200);
+  });
+});
+
+describe("F2: Konversationsliste und Bewertung", () => {
+  const params = (sessionId = SESSION) => ({ embedId: embed.uuid, sessionId });
+
+  function firstChat() {
+    return db.client.embed_chats.findFirst({ where: { embed_id: embed.id } });
+  }
+
+  async function chatId() {
+    return (await firstChat()).id;
+  }
+
+  async function feedbackScore() {
+    return (await firstChat()).feedbackScore;
+  }
+
+  function rate(options = {}) {
+    return chatId().then((id) =>
+      call(FEEDBACK, {
+        params: params(),
+        body: { chatId: id, feedback: true },
+        ...options,
+      })
+    );
+  }
+
+  test("eingetragene Domain, gültige Sitzung: Liste wie bisher", async () => {
+    const result = await call(CONVERSATIONS, { params: params() });
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body.conversations).toHaveLength(1);
+    expect(result.body.conversations[0]).toMatchObject({
+      conversationId: SESSION,
+      title: "Wann beginnt der Yogakurs?",
+    });
+  });
+
+  test("eingetragene Domain, gültige Sitzung: Bewertung wie bisher", async () => {
+    const result = await rate();
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toEqual({ success: true });
+    expect(await feedbackScore()).toBe(true);
+  });
+
+  test("deaktiviertes Widget: 503, keine Liste, keine Bewertung", async () => {
+    await disable();
+
+    const list = await call(CONVERSATIONS, { params: params() });
+    const feedback = await rate();
+
+    for (const result of [list, feedback]) {
+      expect(result.statusCode).toBe(503);
+      expect(result.body.error).toMatch(/disabled by the administrator/);
+    }
+    expect(list.body).not.toHaveProperty("conversations");
+    expect(await feedbackScore()).toBeNull();
+  });
+
+  test("fremde Origin oder keine: 401, keine Liste, keine Bewertung", async () => {
+    for (const origin of [FOREIGN, "null", null]) {
+      const list = await call(CONVERSATIONS, { origin, params: params() });
+      const feedback = await rate({ origin });
+      for (const result of [list, feedback]) {
+        expect([origin, result.statusCode]).toEqual([origin, 401]);
+        expect(result.body).toMatchObject({ error: "Invalid request." });
+      }
+    }
+    expect(await feedbackScore()).toBeNull();
+  });
+
+  test("Sitzungs-ID keine UUID: 404", async () => {
+    const id = await chatId();
+    for (const sessionId of ["sitzung", `${SESSION}x`]) {
+      const list = await call(CONVERSATIONS, { params: params(sessionId) });
+      const feedback = await call(FEEDBACK, {
+        params: params(sessionId),
+        body: { chatId: id, feedback: true },
+      });
+      for (const result of [list, feedback]) {
+        expect([sessionId, result.statusCode]).toEqual([sessionId, 404]);
+        expect(result.body).toEqual({ error: "Invalid session ID." });
+      }
+    }
   });
 });
