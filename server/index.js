@@ -74,6 +74,19 @@ app.use((err, request, response, next) => {
   if (err) return response.status(400).json({ error: "Invalid request body." });
   next();
 });
+// Kufer (UP-01a): The UI and the widget send JSON as text/plain, which the
+// routes parse later with reqBody. In an async handler that parse error is
+// unhandled and ends the process, so reject malformed text bodies here like
+// the JSON parser does. Valid ones still reach the route as the same string.
+app.use((request, response, next) => {
+  if (typeof request.body !== "string") return next();
+  try {
+    JSON.parse(request.body);
+  } catch {
+    return response.status(400).json({ error: "Malformed request body." });
+  }
+  next();
+});
 
 if (!!process.env.ENABLE_HTTPS) {
   bootSSL(app, process.env.SERVER_PORT || 3001);

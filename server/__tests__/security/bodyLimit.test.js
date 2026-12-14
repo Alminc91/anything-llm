@@ -16,6 +16,16 @@
 // Datei-Uploads laufen als multipart über multer und sind von den Parsern
 // nicht betroffen: Die Sprach-Route des Widgets (audio/stt) nimmt auch nach
 // dem Fix eine Datei über 1 MB an.
+//
+// Fixliste 8.4-rc2:
+// - K5: Oberfläche und Widget schicken JSON als text/plain; der Text-Parser
+//   nimmt jeden Text an, reqBody parst ihn erst in der Route. Ein kaputter
+//   Text-Body beendete den Prozess an Routen, die reqBody ohne try/catch
+//   aufrufen (POST /api/web-push/subscribe, mit Anmeldung). Jetzt prüft der
+//   Server Text-Bodies einmal nach den Parsern und antwortet bei kaputtem
+//   JSON mit 400 wie der JSON-Parser. Die Route web-push ist hier die echte;
+//   ersetzt sind nur die Anmeldung und der Versand der Benachrichtigungen.
+const crypto = require("crypto");
 const http = require("http");
 const path = require("path");
 
@@ -23,6 +33,7 @@ const SERVER_ROOT = path.resolve(__dirname, "../..");
 const EMBED_UUID = "8b3f0a52-1d7e-4c2b-9a10-2f6e1c9d4b77";
 const MB = 1024 * 1024;
 const captured = { app: null };
+const registered = [];
 
 // Prüfrouten an den Pfaden der echten Endpunkte. Sie melden, was der Parser
 // übergeben hat.
@@ -35,9 +46,23 @@ const echo = (request, response) => {
     type: typeof request.body,
     length: JSON.stringify(body).length,
     message: typeof body.message === "string" ? body.message.length : null,
+    sha256:
+      typeof request.body === "string"
+        ? crypto.createHash("sha256").update(request.body).digest("hex")
+        : null,
   });
 };
 const testRoutes = {
+  system: (router) => {
+    router.get("/ping", (request, response) =>
+      response.status(200).json({ url: request.url, query: request.query })
+    );
+  },
+  // die echte Route aus endpoints/webPush.js
+  webPush: (router) =>
+    jest
+      .requireActual(path.join(SERVER_ROOT, "endpoints/webPush"))
+      .webPushEndpoints(router),
   embed: (router) => {
     router.post("/embed/:embedId/stream-chat", echo);
     router.post("/embed/:embedId/:sessionId/feedback", echo);
@@ -91,6 +116,22 @@ beforeAll(async () => {
     jest.doMock(path.join(SERVER_ROOT, "endpoints", file), () => ({
       [exportName]: (router) => testRoutes[file]?.(router),
     }));
+  jest.doMock(
+    path.join(SERVER_ROOT, "utils/middleware/validatedRequest"),
+    () => ({
+      validatedRequest: (_request, response, next) => {
+        response.locals.user = { id: 3, role: "default" };
+        next();
+      },
+    })
+  );
+  jest.doMock(path.join(SERVER_ROOT, "utils/PushNotifications"), () => ({
+    pushNotificationService: {
+      publicVapidKey: "test-key",
+      registerSubscription: async (user, subscription) =>
+        registered.push({ user, subscription }),
+    },
+  }));
   jest.doMock("dotenv", () => ({ config: jest.fn() }));
   jest.doMock(path.join(SERVER_ROOT, "utils/logger"), () => () => {});
   jest.doMock(path.join(SERVER_ROOT, "utils/helpers"), () => ({
@@ -120,6 +161,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Am alten Stand bleibt eine Anfrage ohne Antwort offen (K5).
+  server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 });
 
@@ -314,4 +357,92 @@ describe("Body-Grenze 500 MB für alle übrigen Routen (0448b8357)", () => {
     );
     expect(next.status).toBe(200);
   }, 60_000);
+});
+
+/** GET über HTTP; liefert Status, Kopf und Antworttext. */
+function get(route) {
+  return new Promise((resolve, reject) => {
+    http
+      .get({ host: "127.0.0.1", port, path: route }, (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () =>
+          resolve({
+            status: response.statusCode,
+            headers: response.headers,
+            text: Buffer.concat(chunks).toString("utf8"),
+          })
+        );
+      })
+      .on("error", reject);
+  });
+}
+
+const SUBSCRIBE = "/api/web-push/subscribe";
+const subscription = {
+  endpoint: "https://push.example.org/abc",
+  keys: { p256dh: "BNc…", auth: "tBH…" },
+};
+
+describe("Text-Bodies mit kaputtem JSON (K5)", () => {
+  beforeEach(() => {
+    registered.length = 0;
+  });
+
+  // Vorher: reqBody wirft im async-Handler, die Ablehnung fängt niemand,
+  // die Anfrage bleibt ohne Antwort und der Prozess endet.
+  test("text_400: kaputter Text-Body an eine angemeldete Route gibt 400, der Server läuft weiter", async () => {
+    for (const body of ["{kaputt", '{"endpoint": "https://push.example.org"']) {
+      const response = await post(SUBSCRIBE, body, "text/plain;charset=UTF-8");
+      expect(response.status).toBe(400);
+      expect(response.headers["content-type"]).toMatch(/application\/json/);
+      expect(json(response)).toEqual({ error: "Malformed request body." });
+      expect(response.text).not.toMatch(/SyntaxError|at JSON\.parse/);
+    }
+    expect(registered).toEqual([]);
+
+    const next = await post(
+      SUBSCRIBE,
+      JSON.stringify(subscription),
+      "text/plain;charset=UTF-8"
+    );
+    expect(next.status).toBe(201);
+    expect((await get("/api/ping")).status).toBe(200);
+  });
+
+  test("text_widget: kaputter Text-Body an das Widget gibt 400", async () => {
+    const response = await post(
+      STREAM_CHAT,
+      '{"message": "Hallo",',
+      "text/plain;charset=UTF-8"
+    );
+    expect(response.status).toBe(400);
+    expect(json(response)).toEqual({ error: "Malformed request body." });
+  });
+
+  test("text_gueltig: gültiger Text-Body kommt unverändert an", async () => {
+    const response = await post(
+      SUBSCRIBE,
+      JSON.stringify(subscription),
+      "text/plain;charset=UTF-8"
+    );
+    expect(response.status).toBe(201);
+    expect(registered).toEqual([
+      { user: { id: 3, role: "default" }, subscription },
+    ]);
+
+    // Die Route sieht den Text Byte für Byte so, wie er gesendet wurde.
+    const body = `  ${question(500)}\n`;
+    for (const route of [STREAM_CHAT, "/api/v1/document/raw-text"]) {
+      const echoed = await post(route, body, "text/plain;charset=UTF-8");
+      expect(echoed.status).toBe(200);
+      expect(json(echoed)).toEqual(
+        expect.objectContaining({
+          type: "string",
+          message: 500,
+          sha256: crypto.createHash("sha256").update(body).digest("hex"),
+        })
+      );
+    }
+  });
 });
