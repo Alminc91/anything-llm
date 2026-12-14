@@ -30,7 +30,7 @@ const echo = (request, response) => {
   const body =
     typeof request.body === "string"
       ? JSON.parse(request.body)
-      : (request.body ?? {});
+      : request.body ?? {};
   response.status(200).json({
     type: typeof request.body,
     length: JSON.stringify(body).length,
