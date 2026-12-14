@@ -1,7 +1,9 @@
 /* eslint-env jest, node */
 // Upstream-Test aus 0002d229d (isWithin mit Windows-Pfaden), an den Fork
 // angepasst: STORAGE_DIR kommt wie bei allen Fork-Tests von außen
-// (.test-storage), statt auf den Testordner gesetzt zu werden.
+// (.test-storage), statt auf den Testordner gesetzt zu werden. Der
+// Windows-Teil prüft die echte Funktion mit path.win32, nicht eine Kopie des
+// Algorithmus (Fixliste 8.4-rc1, S2).
 
 const path = require("path");
 
@@ -184,22 +186,34 @@ describe("isWithin", () => {
     });
   });
 
-  describe("Windows path logic (unit testing the algorithm)", () => {
-    // To properly test Windows path behavior, we test the core algorithm
-    // directly with Windows-style path module behavior.
-    const win32 = require("path").win32;
+  describe("Windows path logic (real isWithin under path.win32)", () => {
+    // Fork (UP-01a, AK-29): Upstream runs these cases against a copy of the
+    // algorithm, which stays green even without the fix. Here the real
+    // utils/files is loaded in an isolated module registry in which "path" is
+    // path.win32 (separator "\", drive letters, UNC), so the cases check
+    // isWithin itself. The models are not needed for isWithin.
+    let isWithinWin32;
+    let pathSep;
 
-    function isWithinWin32(outer, inner) {
-      const resolvedOuter = win32.resolve(outer);
-      const resolvedInner = win32.resolve(inner);
-      const rel = win32.relative(resolvedOuter, resolvedInner);
-      if (rel === "") return false;
-      return (
-        !rel.startsWith(`..${win32.sep}`) &&
-        rel !== ".." &&
-        !win32.isAbsolute(rel)
-      );
-    }
+    beforeAll(() => {
+      jest.isolateModules(() => {
+        jest.doMock("path", () => jest.requireActual("path").win32);
+        jest.doMock("../../../models/documents", () => ({ Document: {} }));
+        jest.doMock("../../../models/documentSyncQueue", () => ({
+          DocumentSyncQueue: {},
+        }));
+        pathSep = require("path").sep;
+        ({ isWithin: isWithinWin32 } = require("../../../utils/files"));
+      });
+      jest.dontMock("path");
+      jest.dontMock("../../../models/documents");
+      jest.dontMock("../../../models/documentSyncQueue");
+    });
+
+    it("loads utils/files with the Windows rules of path", () => {
+      expect(pathSep).toBe("\\");
+      expect(isWithinWin32).not.toBe(isWithin);
+    });
 
     it("child file on same drive", () => {
       expect(isWithinWin32("C:\\documents", "C:\\documents\\file.json")).toBe(

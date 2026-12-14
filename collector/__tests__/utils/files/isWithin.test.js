@@ -11,7 +11,6 @@ jest.mock("../../../utils/files/mime", () => ({
   MimeDetector: class {},
 }));
 
-const path = require("path");
 const { isWithin } = require("../../../utils/files");
 
 describe("isWithin (Collector)", () => {
@@ -41,22 +40,50 @@ describe("isWithin (Collector)", () => {
     expect(isWithin("relative/dir", "/etc/passwd")).toBe(false);
   });
 
-  test("Windows: anderes Laufwerk und Rückwärtsschrägstriche (Algorithmus mit path.win32)", () => {
-    // Dieselbe Rechnung wie isWithin, nur mit den Windows-Regeln von path:
-    // unter Linux lässt sich path.sep nicht umstellen.
-    const win32 = path.win32;
-    const isWithinWin32 = (outer, inner) => {
-      const rel = win32.relative(win32.resolve(outer), win32.resolve(inner));
-      if (rel === "") return false;
-      return (
-        !rel.startsWith(`..${win32.sep}`) &&
-        rel !== ".." &&
-        !win32.isAbsolute(rel)
+  describe("Windows (echte Funktion mit path.win32)", () => {
+    // Die echte utils/files wird in einer eigenen Modul-Registry geladen, in
+    // der "path" die Windows-Regeln hat (Trenner "\", Laufwerke). So prüfen
+    // die Fälle isWithin selbst und nicht eine Kopie der Rechnung.
+    let isWithinWin32;
+    let pathSep;
+
+    beforeAll(() => {
+      jest.isolateModules(() => {
+        jest.doMock("path", () => jest.requireActual("path").win32);
+        pathSep = require("path").sep;
+        ({ isWithin: isWithinWin32 } = require("../../../utils/files"));
+      });
+      jest.dontMock("path");
+    });
+
+    test("utils/files ist mit den Windows-Regeln von path geladen", () => {
+      expect(pathSep).toBe("\\");
+      expect(isWithinWin32).not.toBe(isWithin);
+    });
+
+    test("Kindpfade auf demselben Laufwerk liegen innerhalb", () => {
+      expect(isWithinWin32("C:\\docs", "C:\\docs\\a.json")).toBe(true);
+      expect(isWithinWin32("C:\\docs", "C:\\docs\\a\\..\\b.json")).toBe(true);
+      expect(isWithinWin32("C:/docs", "C:\\docs\\a/b.json")).toBe(true);
+    });
+
+    test("anderes Laufwerk wird abgewiesen", () => {
+      expect(isWithinWin32("C:\\docs", "D:\\secrets")).toBe(false);
+      expect(isWithinWin32("C:\\docs", "D:\\docs\\a.json")).toBe(false);
+    });
+
+    test("Ausbruch mit Rückwärtsschrägstrich wird abgewiesen", () => {
+      expect(isWithinWin32("C:\\docs", "C:\\docs\\..\\secrets")).toBe(false);
+      expect(isWithinWin32("C:\\docs", "C:\\docs\\..\\..\\Windows")).toBe(
+        false
       );
-    };
-    expect(isWithinWin32("C:\\docs", "C:\\docs\\a.json")).toBe(true);
-    expect(isWithinWin32("C:\\docs", "C:\\docs\\..\\secrets")).toBe(false);
-    expect(isWithinWin32("C:\\docs", "D:\\secrets")).toBe(false);
-    expect(isWithinWin32("C:\\docs\\", "C:\\docs")).toBe(false);
+      expect(isWithinWin32("C:\\docs", "C:\\docs-backup\\a.json")).toBe(false);
+    });
+
+    test("derselbe Ordner liegt nicht innerhalb", () => {
+      expect(isWithinWin32("C:\\docs\\", "C:\\docs")).toBe(false);
+      expect(isWithinWin32("C:\\docs", "C:\\docs\\")).toBe(false);
+      expect(isWithinWin32("C:\\docs", "C:/docs")).toBe(false);
+    });
   });
 });
