@@ -17,12 +17,23 @@
 // zeigt daraus die Version in der Einstellungs-Sidebar und schickt dafür
 // ihr Token mit, frontend/__tests__/publicInfoHeaders.test.mjs).
 //
+// setup_complete_ohne_anmeldung (F4): GET /setup-complete nennt ohne
+// Anmeldung nur, was Anmeldeseite und Passwortabfrage brauchen. Keine
+// Adressen von LLM, Embedding, Reranker, TTS, STT oder Vektor-DB, kein
+// Speicherpfad, keine Modellnamen. Angemeldet wie bisher alles.
+//
 // Die Routen laufen mit ihrer ganzen Kette (endpoints/support/routeHarness).
 jest.mock("../../utils/prisma", () =>
   require("../endpoints/support/routeHarness").createFakePrisma()
 );
 jest.mock("../../models/telemetry", () => ({
   Telemetry: { sendTelemetry: jest.fn() },
+}));
+jest.mock("../../models/eventLogs", () => ({
+  EventLogs: { logEvent: jest.fn() },
+}));
+jest.mock("../../utils/AiProviders/modelMap", () => ({
+  MODEL_MAP: { get: () => null },
 }));
 
 // Zuerst validatedRequest, wie in einem Prozess, der es vor endpoints/utils
@@ -44,8 +55,11 @@ const { makeJWT } = require("../../utils/http");
 const { EncryptionManager } = require("../../utils/EncryptionManager");
 const { dumpENV } = require("../../utils/helpers/updateENV");
 const { utilEndpoints } = require("../../endpoints/utils");
+const { systemEndpoints } = require("../../endpoints/system");
+const { SystemSettings } = require("../../models/systemSettings");
 
 const metrics = collectRoutes(utilEndpoints)["GET /utils/metrics"];
+const setupComplete = collectRoutes(systemEndpoints)["GET /setup-complete"];
 
 const originalEnv = process.env;
 
@@ -187,5 +201,147 @@ describe("metrics_ohne_anmeldung (F3)", () => {
     const user = createUser(prisma, "admin");
 
     expect((await invoke(metrics, { token: user.token })).statusCode).toBe(404);
+  });
+});
+
+describe("setup_complete_ohne_anmeldung (F4)", () => {
+  // Was ohne Anmeldung bleibt: Anmeldeseite (PrivateRoute, Passwortabfrage,
+  // useSimpleSSO) und DisableViewChatHistory, das die Oberfläche einen Tag
+  // zwischenspeichert (System.canViewChatHistory).
+  const BEFORE_LOGIN = [
+    "DisableViewChatHistory",
+    "MultiUserMode",
+    "RequiresAuth",
+    "SimpleSSOEnabled",
+    "SimpleSSONoLogin",
+    "SimpleSSONoLoginRedirect",
+  ];
+  // Werte, die ohne Anmeldung nirgends in der Antwort stehen dürfen
+  const INTERNAL = {
+    STORAGE_DIR: "/srv/kunde/speicher",
+    LLM_PROVIDER: "generic-openai",
+    GENERIC_OPEN_AI_BASE_PATH: "http://llm.intern:8000/v1",
+    GENERIC_OPEN_AI_MODEL_PREF: "sprachmodell-intern",
+    EMBEDDING_ENGINE: "generic-openai",
+    EMBEDDING_BASE_PATH: "http://embedding.intern/v1",
+    EMBEDDING_MODEL_PREF: "embedding-intern",
+    RERANKER_PROVIDER: "generic-openai",
+    RERANKER_BASE_PATH: "http://reranker.intern/v1",
+    RERANKER_MODEL_PREF: "reranker-intern",
+    TTS_PROVIDER: "generic-openai",
+    TTS_OPEN_AI_COMPATIBLE_ENDPOINT: "http://tts.intern/v1",
+    TTS_OPEN_AI_COMPATIBLE_MODEL: "tts-intern",
+    STT_PROVIDER: "generic-openai",
+    STT_OPEN_AI_COMPATIBLE_ENDPOINT: "http://stt.intern/v1",
+    STT_OPEN_AI_COMPATIBLE_MODEL: "stt-intern",
+    VECTOR_DB: "qdrant",
+    QDRANT_ENDPOINT: "http://vektor.intern:6333",
+  };
+  const singleUserToken = (password) =>
+    makeJWT({ p: new EncryptionManager().encrypt(password) });
+
+  beforeEach(() => {
+    Object.assign(process.env, INTERNAL);
+    delete process.env.SIMPLE_SSO_ENABLED;
+    delete process.env.SIMPLE_SSO_NO_LOGIN;
+    delete process.env.DISABLE_VIEW_CHAT_HISTORY;
+  });
+
+  function expectBeforeLoginOnly(results) {
+    expect(Object.keys(results).sort()).toEqual(BEFORE_LOGIN);
+    const text = JSON.stringify(results);
+    for (const value of Object.values(INTERNAL))
+      expect(text).not.toContain(value);
+    expect(text).not.toContain("intern");
+  }
+
+  test("Mehrbenutzer ohne Token: nur Angaben für die Anmeldung", async () => {
+    const result = await invoke(setupComplete);
+
+    expect(result.statusCode).toBe(200);
+    expectBeforeLoginOnly(result.body.results);
+    expect(result.body.results).toMatchObject({
+      MultiUserMode: true,
+      RequiresAuth: false,
+      SimpleSSOEnabled: false,
+      SimpleSSONoLogin: false,
+      DisableViewChatHistory: false,
+    });
+  });
+
+  test("Mehrbenutzer mit ungültigem Token oder gesperrtem Nutzer: nur Angaben für die Anmeldung", async () => {
+    const suspended = createUser(prisma, "admin");
+    prisma.__rows("users").find((row) => row.id === suspended.id).suspended = 1;
+
+    for (const token of ["kein-jwt", suspended.token]) {
+      const result = await invoke(setupComplete, { token });
+      expectBeforeLoginOnly(result.body.results);
+    }
+  });
+
+  test.each(["default", "manager", "admin"])(
+    "Mehrbenutzer, angemeldet als %s: Antwort wie bisher",
+    async (role) => {
+      const user = createUser(prisma, role);
+
+      const result = await invoke(setupComplete, { token: user.token });
+
+      expect(result.statusCode).toBe(200);
+      expect(result.body.results).toEqual(
+        await SystemSettings.currentSettings()
+      );
+      expect(result.body.results).toMatchObject({
+        StorageDir: INTERNAL.STORAGE_DIR,
+        GenericOpenAiBasePath: INTERNAL.GENERIC_OPEN_AI_BASE_PATH,
+        EmbeddingBasePath: INTERNAL.EMBEDDING_BASE_PATH,
+        RerankerBasePath: INTERNAL.RERANKER_BASE_PATH,
+        QdrantEndpoint: INTERNAL.QDRANT_ENDPOINT,
+      });
+    }
+  );
+
+  test("Einzelbenutzer ohne Passwort: Antwort wie bisher", async () => {
+    setMultiUserMode(prisma, false);
+
+    const result = await invoke(setupComplete);
+
+    expect(result.body.results).toEqual(await SystemSettings.currentSettings());
+  });
+
+  test("Einzelbenutzer mit Passwort: ohne gültiges Token nur Angaben für die Anmeldung, mit Token wie bisher", async () => {
+    setMultiUserMode(prisma, false);
+    process.env.AUTH_TOKEN = "instanz-passwort";
+
+    for (const token of [undefined, singleUserToken("falsch")]) {
+      const result = await invoke(setupComplete, { token });
+      expectBeforeLoginOnly(result.body.results);
+      expect(result.body.results).toMatchObject({
+        MultiUserMode: false,
+        RequiresAuth: true,
+      });
+    }
+
+    const result = await invoke(setupComplete, {
+      token: singleUserToken("instanz-passwort"),
+    });
+    expect(result.body.results).toEqual(await SystemSettings.currentSettings());
+  });
+
+  test("Simple SSO und Verlaufsschalter kommen ohne Anmeldung wie bisher an", async () => {
+    process.env.SIMPLE_SSO_ENABLED = "1";
+    process.env.SIMPLE_SSO_NO_LOGIN = "1";
+    process.env.DISABLE_VIEW_CHAT_HISTORY = "1";
+
+    const result = await invoke(setupComplete);
+
+    expectBeforeLoginOnly(result.body.results);
+    const full = await SystemSettings.currentSettings();
+    for (const key of BEFORE_LOGIN)
+      expect(result.body.results[key]).toEqual(full[key]);
+    expect(result.body.results).toMatchObject({
+      SimpleSSOEnabled: true,
+      SimpleSSONoLogin: true,
+      DisableViewChatHistory: true,
+    });
   });
 });

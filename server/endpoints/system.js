@@ -16,7 +16,10 @@ const { handleAssetUpload, handlePfpUpload } = require("../utils/files/multer");
 const { v4 } = require("uuid");
 const { SystemSettings } = require("../models/systemSettings");
 const { User } = require("../models/user");
-const { validatedRequest } = require("../utils/middleware/validatedRequest");
+const {
+  validatedRequest,
+  passesValidatedRequest,
+} = require("../utils/middleware/validatedRequest");
 const fs = require("fs");
 const path = require("path");
 const {
@@ -66,6 +69,22 @@ const { SystemPromptVariables } = require("../models/systemPromptVariables");
 const { VALID_COMMANDS } = require("../utils/chats");
 const { dummyHashCompare } = require("../utils/helpers/dummyHashCompare");
 
+/**
+ * UP-01a F4: Felder von GET /setup-complete, die ohne Anmeldung bleiben.
+ * MultiUserMode und RequiresAuth: PrivateRoute und Passwortabfrage;
+ * SimpleSSO*: Anmeldeseite (useSimpleSSO); DisableViewChatHistory: die
+ * Oberfläche speichert den Wert einen Tag zwischen (canViewChatHistory) und
+ * darf ihn auch bei abgelaufener Sitzung nicht falsch merken.
+ */
+const SETTINGS_BEFORE_LOGIN = [
+  "RequiresAuth",
+  "MultiUserMode",
+  "SimpleSSOEnabled",
+  "SimpleSSONoLogin",
+  "SimpleSSONoLoginRedirect",
+  "DisableViewChatHistory",
+];
+
 function systemEndpoints(app) {
   if (!app) return;
 
@@ -104,9 +123,19 @@ function systemEndpoints(app) {
     }
   });
 
-  app.get("/setup-complete", async (_, response) => {
+  app.get("/setup-complete", async (request, response) => {
     try {
       const results = await SystemSettings.currentSettings();
+      // UP-01a F4: Ohne Anmeldung nur, was Anmeldeseite und Passwortabfrage
+      // brauchen; keine Adressen, Speicherpfade oder Modellnamen. Angemeldete
+      // Nutzer bekommen alles wie bisher (die Oberfläche schickt ihr Token
+      // mit, System.keys).
+      if (!(await passesValidatedRequest(request))) {
+        const beforeLogin = {};
+        for (const key of SETTINGS_BEFORE_LOGIN)
+          beforeLogin[key] = results[key];
+        return response.status(200).json({ results: beforeLogin });
+      }
       response.status(200).json({ results });
     } catch (e) {
       console.error(e.message, e);

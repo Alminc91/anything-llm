@@ -5,6 +5,11 @@
 // System.fetchAppVersion das Token des angemeldeten Nutzers mitschickt
 // (server/__tests__/security/publicInfo.test.js).
 //
+// F4: GET /setup-complete nennt ohne Anmeldung nur, was die Anmeldung
+// braucht. System.keys schickt das Token mit, damit angemeldete Nutzer alle
+// Einstellungen bekommen; ohne Token kommen die Angaben für die
+// Anmeldeseite an.
+//
 // System wird über Vite geladen wie im Build (helpers/renderSettingsPage.mjs,
 // load); fetch liefert echte Response-Objekte.
 import test, { after, before } from "node:test";
@@ -71,5 +76,41 @@ test(
     answer({ online: true });
 
     assert.equal(await System.fetchAppVersion(), null);
+  }
+);
+
+test(
+  "F4: keys schickt das Token mit, die Einstellungen kommen an",
+  { skip },
+  async () => {
+    globalThis.localStorage.setItem(AUTH_TOKEN, "sitzungs-token");
+    const calls = answer({
+      results: { MultiUserMode: true, LLMProvider: "generic-openai" },
+    });
+
+    assert.deepEqual(await System.keys(), {
+      MultiUserMode: true,
+      LLMProvider: "generic-openai",
+    });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/setup-complete$/);
+    assert.equal(calls[0].headers.Authorization, "Bearer sitzungs-token");
+  }
+);
+
+test(
+  "F4: keys ohne Token liefert die Angaben für die Anmeldung",
+  { skip },
+  async () => {
+    globalThis.localStorage.removeItem(AUTH_TOKEN);
+    const calls = answer({
+      results: { MultiUserMode: true, RequiresAuth: false },
+    });
+
+    assert.deepEqual(await System.keys(), {
+      MultiUserMode: true,
+      RequiresAuth: false,
+    });
+    assert.equal(calls[0].headers.Authorization, null);
   }
 );
