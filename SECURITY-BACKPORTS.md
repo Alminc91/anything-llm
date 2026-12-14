@@ -43,7 +43,7 @@ Advisory-Kennungen stammen aus der Nachricht des Upstream-Commits. Mit ¹ markie
 | k. A. | `dee82c8d8` | `d8cf67cd2` | Allowlist-Einträge werden als Browser-Origins verglichen. |
 | CVE-2026-21484 ¹, GHSA-47vr-w3vm-69ch ¹ | `033930f18` | `af6b543c9` | Gleiche Fehlermeldung und gleiche Laufzeit bei unbekanntem Benutzernamen und falschem Passwort. |
 | GHSA-qmjm-qjhp-qfm7 | `c729bf480` | `a4bf277c2` | Größe der Anfrage-Bodies begrenzt (Absturz durch großen Body an das Widget). |
-| GHSA-qvjg-9pm4-r683 | `efcfe0314` | offen | CSV-Export entschärft Formelzeichen am Zellanfang. Nicht im Branch; die Commit-Historie nennt keinen Grund. |
+| GHSA-qvjg-9pm4-r683 | `efcfe0314` | `c99a9fe94` | CSV-Export der Chats (Workspace und Widget) setzt vor Zellen, die mit `=`, `+`, `-`, `@`, Tabulator oder Wagenrücklauf beginnen, ein Hochkomma. Wie bei Upstream gilt das auch für den Platzhalter der Spalte Bewertung: Ein Chat ohne Bewertung steht im CSV als `'--` (Entscheidung D11). |
 | k. A. | `f1c3f53c9` | `db7b31194` | Fehlermeldungen der Websuche enthalten keine Teile des API-Schlüssels mehr. |
 | k. A. | `85c7b5235` | `c24ab5d8c` | Verlauf und Löschen im Widget prüfen Aktivierung, Allowlist und Sitzungs-ID. |
 | GHSA-mjm6-6m2m-gjqj | `e495cd26d` | `194a0c627` | Uploads landen im Collector-Hotdir unter eindeutigen Namen; Name, Titel und `docpath` der Dokumente bleiben. |
@@ -83,6 +83,15 @@ Im Fork verwundbar, aber nicht in diesem Paket.
 | `da6685510` | Fix JSON body corruption when agent flow variables contain quotes (#6402) | JSON-Body der Agent-Flows: ändert das Verhalten des API-Call-Blocks, den der KuferSQL-Flow nutzt; mit Flow-Test in UP-01b. |
 | `73534f40f` | fix: end JSON body strings at a quote after an escaped backslash in agent flows (#7018) | Folgefix zu `da6685510`, gehört dazu; UP-01b. |
 
+## Bewusst nicht übernommen (kein Teil der Sicherheitsprüfung)
+
+Upstream-Korrekturen an Nachbarzeilen eines übernommenen Fixes. Sie beheben Funktionsfehler, keine Lücke, und bleiben deshalb draußen.
+
+| Upstream-Commit | Upstream-Titel | Grund |
+|---|---|---|
+| `52ee9c9e2` | fix: report a failed password update instead of always answering success (#6245) | Nachbarzeilen der Sternchen-Prüfung in `/system/update-password` (Passwort einer Instanz ohne Mehrbenutzermodus). Der Endpunkt antwortet im Mehrbenutzermodus sofort mit 401; die Flotte läuft im Mehrbenutzermodus. |
+| `30a78124f` | fix: save turning password protection off so it survives a restart (#6562) | Gleicher Endpunkt, gleicher Grund: Das Abschalten des Passwortschutzes wird nicht in die `.env` geschrieben, das betrifft nur Instanzen ohne Mehrbenutzermodus. |
+
 ## Nicht anwendbar
 
 Grund für alle Zeilen: Die betroffene Funktion fehlt im Fork; der Fix kommt mit dem Merge der Upstream-Version.
@@ -110,3 +119,7 @@ Grund für alle Zeilen: Die betroffene Funktion fehlt im Fork; der Fix kommt mit
 | `7e30580e8` | k. A. | Agent skill availability: documents everywhere, cloud runtime gates |
 | `5fc2b0a06` | k. A. | fix(api): tighten role checks for scoped api keys (#7589) |
 | `2def9388f` | k. A. | fix: match document search terms literally instead of as regular expressions (#6268). Die ripgrep-Dokumentsuche (`_rgFileSearch`) fehlt im Fork. |
+
+## Betriebshinweis
+
+`EMBED_REQUIRE_ALLOWLIST` greift bei jedem gesetzten Wert, auch bei `false` oder einem leeren Wert: Geprüft wird nur, ob die Variable gesetzt ist (Verhalten von Upstream). Ist sie gesetzt, antworten Embeds ohne Allowlist nicht mehr. In der Flotte wird sie nicht gesetzt; zum Abschalten die Zeile entfernen, nicht auf `false` setzen.
