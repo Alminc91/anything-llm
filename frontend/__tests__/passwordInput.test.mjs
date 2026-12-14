@@ -9,7 +9,9 @@
 //   - Konto-Dialog (components/UserMenu/AccountModal);
 //   - Benutzer anlegen und bearbeiten (pages/Admin/Users);
 //   - Sicherheitsseite: Admin-Passwort beim Einschalten des
-//     Mehrbenutzermodus und Instanz-Passwort (pages/GeneralSettings/Security).
+//     Mehrbenutzermodus und Instanz-Passwort (pages/GeneralSettings/Security);
+//   - Ersteinrichtung: Instanz-Passwort („Nur ich“) und Admin-Passwort
+//     („Mein Team“) (pages/OnboardingFlow/Steps/UserSetup), wie bei Upstream.
 // Bis zum Fix standen Konto, Benutzerverwaltung und Sicherheitsseite als
 // Klartextfelder da (type="text"), die Sicherheitsseite zeigte außerdem eine
 // Maske aus acht Sternchen als Wert des Instanz-Passworts. Felder für ein
@@ -35,6 +37,8 @@ const NEW_USER_MODAL = "/src/pages/Admin/Users/NewUserModal/index.jsx";
 const EDIT_USER_MODAL =
   "/src/pages/Admin/Users/UserRow/EditUserModal/index.jsx";
 const SECURITY_PAGE = "/src/pages/GeneralSettings/Security/index.jsx";
+const ONBOARDING_USER_SETUP =
+  "/src/pages/OnboardingFlow/Steps/UserSetup/index.jsx";
 
 const HOLD_LABEL = {
   de: "Gedrückt halten, um das Passwort anzuzeigen",
@@ -451,5 +455,70 @@ test(
     );
     await assertHoldToReveal(mounted.act, input);
     assert.equal(attr(input, "autocomplete"), "new-password");
+  }
+);
+
+/** Die Schaltfläche, deren Text genau `label` ist. */
+function buttonLabelled(root, label) {
+  const [button] = elements(
+    root,
+    (element) =>
+      element.tagName === "BUTTON" && element.textContent.trim() === label
+  );
+  assert.ok(button, `Schaltfläche „${label}“ fehlt`);
+  return button;
+}
+
+const ONBOARDING_PROPS = {
+  setHeader() {},
+  setForwardBtn() {},
+  setBackBtn() {},
+};
+
+test(
+  "Ersteinrichtung „Nur ich“: Instanz-Passwort mit Auge",
+  { skip },
+  async (t) => {
+    const mounted = await mountWithRoot(t, ONBOARDING_USER_SETUP, {
+      location: "/onboarding/user-setup",
+      role: null,
+      props: ONBOARDING_PROPS,
+    });
+    await mounted.act(() =>
+      handlersOf(buttonLabelled(mounted.container, "Nur ich")).onClick({})
+    );
+    await mounted.act(() =>
+      handlersOf(buttonLabelled(mounted.container, "Ja")).onClick({})
+    );
+    const [input] = inputsNamed(mounted.container, "password");
+    await assertHoldToReveal(mounted.act, input);
+    assert.equal(input.getAttribute("placeholder"), "Your admin password");
+    assert.equal(attr(input, "minlength"), "6");
+    assert.equal(attr(input, "autocomplete"), "off");
+    assert.ok(input.hasAttribute("required"));
+  }
+);
+
+test(
+  "Ersteinrichtung „Mein Team“: Admin-Passwort mit Auge",
+  { skip },
+  async (t) => {
+    const mounted = await mountWithRoot(t, ONBOARDING_USER_SETUP, {
+      location: "/onboarding/user-setup",
+      role: null,
+      props: ONBOARDING_PROPS,
+    });
+    await mounted.act(() =>
+      handlersOf(buttonLabelled(mounted.container, "Mein Team")).onClick({})
+    );
+    const [username] = inputsNamed(mounted.container, "username");
+    assert.equal(username.getAttribute("type"), "text");
+    assert.equal(eyeOf(username), undefined, "Benutzername ohne Auge");
+    const [input] = inputsNamed(mounted.container, "password");
+    await assertHoldToReveal(mounted.act, input);
+    assert.equal(input.getAttribute("placeholder"), "Your admin password");
+    assert.equal(attr(input, "minlength"), "8");
+    assert.equal(attr(input, "autocomplete"), "off");
+    assert.ok(input.hasAttribute("required"));
   }
 );
