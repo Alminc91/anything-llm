@@ -39,11 +39,14 @@ const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 // Stellgröße der Variante „Person“ (8.2.1, eigene Tests in
 // contextSelectionPerson.test.js); ohne Anfrage ohne Wirkung
 const PERSON = 1.5;
+// Stellgrößen der Infoplätze (KIE-606, eigene Tests in infoSlots.test.js)
+const INFO = { infoSlots: 2, infoMinScore: 0.02 };
 const STANDARD = {
   span: SPAN,
   logitSpan: LOGIT,
   floor: FLOOR,
   personLogit: PERSON,
+  ...INFO,
 };
 
 const kurs = (id, score, start, bookable = true) => ({
@@ -210,6 +213,7 @@ describe("Konstanten und Konfiguration", () => {
       logitSpan: 1,
       floor: 0.3,
       personLogit: 1.5,
+      ...INFO,
     });
   });
 
@@ -229,7 +233,13 @@ describe("Konstanten und Konfiguration", () => {
         COURSE_SELECTION_TIE_SPAN: "0.05",
         COURSE_SELECTION_FLOOR: "0.5",
       })
-    ).toEqual({ span: 0.05, logitSpan: 1, floor: 0.5, personLogit: 1.5 });
+    ).toEqual({
+      span: 0.05,
+      logitSpan: 1,
+      floor: 0.5,
+      personLogit: 1.5,
+      ...INFO,
+    });
     // Spanne 0 ist der Rückweg auf exakten Gleichstand (Entscheidung D1)
     expect(selectionConfig({ COURSE_SELECTION_TIE_SPAN: "0" }).span).toBe(0);
     expect(selectionConfig({ COURSE_SELECTION_TIE_SPAN: " 0.01 " }).span).toBe(
@@ -1084,6 +1094,7 @@ describe("K-R9 (D10): gleich relevant auch auf der Log-Odds-Skala", () => {
       logitSpan: 100,
       floor: 0.3,
       personLogit: 1.5,
+      ...INFO,
     });
     const yoga = pick(YOGA, settings);
     expect(ids(yoga.out.selected)).toEqual(YOGA_ALT);

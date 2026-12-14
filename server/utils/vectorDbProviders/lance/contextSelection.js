@@ -92,6 +92,10 @@ const PERSON_MIN_WORD = 4;
 const LOGIT_CLAMP = 1e-7;
 /** Boden: darunter keine Datumsordnung und kein Einwechseln (Env COURSE_SELECTION_FLOOR). */
 const SELECTION_FLOOR = 0.3;
+/** Echte Infoseiten je Widget-Antwort (infoSlots.js, Env INFO_SLOTS, 0 = aus). */
+const INFO_SLOTS = 2;
+/** Mindestscore einer zusätzlichen Infoseite (Env INFO_SLOTS_MIN_SCORE). */
+const INFO_SLOTS_MIN_SCORE = 0.02;
 /** Mindestgröße des Reranker-Pools (topK), aus dem die Stufe wählt. */
 const SELECTION_POOL_MIN = 12;
 /** Ab so vielen Kursen mit Score ≥ FLOOR gilt die Frage als Kursfrage. */
@@ -160,6 +164,7 @@ function berlinToday(now = new Date()) {
 const isUnitInterval = (n) => Number.isFinite(n) && n >= 0 && n <= 1;
 const isPositive = (n) => Number.isFinite(n) && n > 0;
 const isNonNegative = (n) => Number.isFinite(n) && n >= 0;
+const isSlotCount = (n) => Number.isInteger(n) && n >= 0 && n <= 2;
 const hasValue = (v) =>
   v !== undefined && v !== null && String(v).trim() !== "";
 
@@ -193,9 +198,13 @@ function noticeObsoleteEnv(env) {
   );
 }
 
-const UNIT_INTERVAL = [isUnitInterval, "eine Zahl von 0 bis 1"];
-const POSITIVE = [isPositive, "eine Zahl größer 0"];
-const NON_NEGATIVE = [isNonNegative, "eine Zahl ab 0"];
+const UNIT_INTERVAL = [
+  isUnitInterval,
+  "eine Zahl von 0 bis 1 mit Dezimalpunkt",
+];
+const POSITIVE = [isPositive, "eine Zahl größer 0 mit Dezimalpunkt"];
+const NON_NEGATIVE = [isNonNegative, "eine Zahl ab 0 mit Dezimalpunkt"];
+const SLOT_COUNT = [isSlotCount, "eine ganze Zahl von 0 bis 2"];
 
 /** Stellgrößen mit Env-Override: Feld, Env-Name, Standard, [Prüfung, Erwartung]. */
 const ENV_SETTINGS = Object.freeze([
@@ -208,6 +217,8 @@ const ENV_SETTINGS = Object.freeze([
     SELECTION_PERSON_LOGIT,
     NON_NEGATIVE,
   ],
+  ["infoSlots", "INFO_SLOTS", INFO_SLOTS, SLOT_COUNT],
+  ["infoMinScore", "INFO_SLOTS_MIN_SCORE", INFO_SLOTS_MIN_SCORE, UNIT_INTERVAL],
 ]);
 
 let invalidNoticeShown = false;
@@ -226,13 +237,14 @@ function noticeInvalidEnv(invalid) {
 /**
  * Stellgrößen mit Env-Override (COURSE_SELECTION_TIE_SPAN und
  * COURSE_SELECTION_FLOOR je 0 bis 1, COURSE_SELECTION_TIE_LOGIT größer 0,
- * COURSE_SELECTION_PERSON_LOGIT ab 0, mit Dezimalpunkt). Ungültige Werte
+ * COURSE_SELECTION_PERSON_LOGIT ab 0, mit Dezimalpunkt; für die Infoplätze
+ * INFO_SLOTS 0 bis 2 ganzzahlig, INFO_SLOTS_MIN_SCORE 0 bis 1). Ungültige Werte
  * fallen auf den Standard zurück, ein gesetzter ungültiger Wert steht
  * einmal im Log; leer gilt als nicht gesetzt.
  * COURSE_SELECTION_KEEP/BAND sind ohne Wirkung (einmaliger Hinweis).
  * @param {Record<string, string|undefined>} [env]
  * @returns {{span:number, logitSpan:number, floor:number,
- *   personLogit:number}}
+ *   personLogit:number, infoSlots:number, infoMinScore:number}}
  */
 function selectionConfig(env = process.env) {
   noticeObsoleteEnv(env);
@@ -248,7 +260,7 @@ function selectionConfig(env = process.env) {
     config[field] = standard;
     if (hasValue(raw))
       invalid.push(
-        `${key}=${JSON.stringify(String(raw).slice(0, 40))} ist ungültig (erwartet ist ${expected} mit Dezimalpunkt), es gilt der Standard ${standard}`
+        `${key}=${JSON.stringify(String(raw).slice(0, 40))} ist ungültig (erwartet ist ${expected}), es gilt der Standard ${standard}`
       );
   }
   noticeInvalidEnv(invalid);
