@@ -188,7 +188,8 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
 `topN` bleibt die Obergrenze, die Anzahl der Dokumente bleibt wie ohne Stufe.
 
 1. **Pool:** Der Reranker wird mit `topK = max(topN, 12)` aufgerufen (er bewertet ohnehin alle
-   Kandidaten). Kursdokument = Zeile mit gültigem `start_date` (KIE-480-Spalte).
+   Kandidaten; Ausnahme im gemeinsamen Lauf der Infoplätze, Abschnitt 3h). Kursdokument = Zeile
+   mit gültigem `start_date` (KIE-480-Spalte).
 2. **Zustände und zeitliche Priorität:** „Heute“ = Datum in `Europe/Berlin`.
 
    | Rang | Zustand | Bedingung | Nähe |
@@ -281,8 +282,10 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
 
 **Unverändert (byte-gleich zum Stand ohne Stufe):** Schalter aus oder Tabelle ohne
 Kursspalten; nur dann ruft der Pfad den Reranker wie bisher mit `topK = topN` auf. Bei
-aktivem Schalter und Kursspalten wird der Reranker **immer** mit `topK = max(topN, 12)`
-aufgerufen; bei Reranker ohne Scores (Degradation) oder < 2 Kursen unter den Kandidaten
+aktivem Schalter und Kursspalten wird der Reranker mit `topK = max(topN, 12)` aufgerufen
+(Ausnahme: im gemeinsamen Lauf der Infoplätze mit `topK = 50`, Abschnitt 3h; die Stufe sieht
+auch dann nur die ersten `max(topN, 12)`, und diese Zahl steht als `poolTopK` in der
+Suchspur); bei Reranker ohne Scores (Degradation) oder < 2 Kursen unter den Kandidaten
 bleibt das Ergebnis trotzdem byte-gleich,
 weil die Stufe dann genau die ersten `topN` Kandidaten (`ordered.slice(0, topN)`) liefert.
 Belegt durch Snapshot-Tests, die gegen den Stand vor der Stufe aufgenommen wurden
@@ -416,14 +419,24 @@ am 14.12.2026 (243 Fragen mit bekannter Zielseite): Zielseite unter den Quellen 
    des normalen Laufs: Der Reranker gibt dann bis zu 50 Kandidaten zurück, die Auswahlstufe sieht
    weiter nur die ersten `max(topN, 12)`. Sonst läuft dieselbe Suchfunktion ein zweites Mal
    parallel, mit der Originalfrage und ohne Metadatenfilter (höchstens eine Einbettung und ein
-   Reranker-Aufruf mehr, kein LLM-Aufruf). Der Pool ist nie größer als `reranker_retrieval_topk`;
-   gemessen ist die Regel mit 50.
+   Reranker-Aufruf mehr, kein LLM-Aufruf). **Poolgröße:** Im gemeinsamen Lauf gehen höchstens
+   `max(topN, reranker_retrieval_topk)` Kandidaten an den Reranker. Die eigene Suche nimmt immer
+   mindestens 50 als Budget, auch wenn `reranker_retrieval_topk` kleiner ist. Gemessen ist die
+   Regel mit `reranker_retrieval_topk = 50`.
 5. **Fehler:** Wirft die eigene Suche, dauert sie länger als 3 s oder kommen keine
    Reranker-Scores, bleibt die Antwort wie ohne Zusatz. Im Log steht eine Zeile
    `infoSlots: <Workspace>: ohne Zusatzquellen (error|timeout|degraded)` ohne Fragetext.
 6. **Speichern:** Der Zusatz steht am Ende der gespeicherten `sources` mit `infoSlot: true`. Der
    Rückgriff späterer Antworten (`fillSourceWindow`) überspringt diese Quellen. Kurskarten und
    `courseSources` entstehen nie aus einem Infoplatz.
+
+**Folgen für andere Regeln:** Im Chat-Modus `query` zählt der Zusatz als Kontext: Findet nur die
+Zusatzsuche etwas, antwortet das Modell daraus, statt dass der feste Abweisungstext kommt. Mit
+Zusatz ist die Anfrage an das Modell im Median etwa 4.200 und höchstens etwa 8.700 Zeichen länger;
+das zählt bei der Grenze von 50.000 Zeichen mit, ab der eine Anfrage die niedrigere Priorität
+bekommt (`GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY`). Der Link-Prüfer späterer Antworten kennt auch
+die Adressen aus gespeicherten Infoplätzen. Das ist gewollt: Das Modell hatte diese Texte im
+Kontext, ein Link daraus darf stehen bleiben.
 
 Aktiv nur im Modus `hybrid_rerank` und nur, wenn die Auswahlstufe an ist (`course_selection` und
 Tabelle mit Kursspalten).

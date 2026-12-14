@@ -75,7 +75,8 @@ function captureRows(rows = [], scoreKey, scoreFn, cap = CAPTURE_TOP_N) {
  * "on" nur als Hash in der Spur steht (NAK-3).
  * @param {object|null} selection - Ergebnis von resolveCourseSelection
  * @param {object|null} result - Ergebnis von selectContexts (null = nicht gelaufen)
- * @param {number} poolTopK - topK, mit dem der Reranker aufgerufen wurde
+ * @param {number} poolTopK - Größe des Pools, den die Auswahlstufe sieht; im
+ *   gemeinsamen Lauf der Infoplätze gibt der Reranker mehr zurück (topK 50)
  * @returns {object}
  */
 function selectionBlock(selection, result, poolTopK) {
