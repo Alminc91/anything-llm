@@ -10,6 +10,13 @@
 // - DISABLE_METRICS_ENDPOINT (c09740cab): GET /utils/metrics antwortet mit
 //   404 statt Version, Modus, Vektor-DB und Plattenbelegung.
 //
+// metrics_ohne_anmeldung (F3): Ohne Anmeldung liefert GET /utils/metrics nur
+// { online: true }. Angemeldet ist, wen validatedRequest durchlässt; im
+// Einzelbenutzerbetrieb ohne Passwort also jeder, wie bei allen Routen.
+// Angemeldete Nutzer bekommen dieselbe Antwort wie bisher (die Oberfläche
+// zeigt daraus die Version in der Einstellungs-Sidebar und schickt dafür
+// ihr Token mit, frontend/__tests__/publicInfoHeaders.test.mjs).
+//
 // Die Routen laufen mit ihrer ganzen Kette (endpoints/support/routeHarness).
 jest.mock("../../utils/prisma", () =>
   require("../endpoints/support/routeHarness").createFakePrisma()
@@ -17,10 +24,13 @@ jest.mock("../../utils/prisma", () =>
 jest.mock("../../models/telemetry", () => ({
   Telemetry: { sendTelemetry: jest.fn() },
 }));
-jest.mock("../../utils/vectorStore/resetAllVectorStores", () => ({
-  resetAllVectorStores: jest.fn(),
-}));
 
+// Zuerst validatedRequest, wie in einem Prozess, der es vor endpoints/utils
+// lädt: validatedRequest > EncryptionManager > updateENV >
+// resetAllVectorStores > models/documents > endpoints/utils. Dabei ist
+// validatedRequest noch halb geladen; endpoints/utils darf die Prüfung erst
+// beim Aufruf holen.
+require("../../utils/middleware/validatedRequest");
 const fs = require("fs");
 const dotenv = require("dotenv");
 const prisma = require("../../utils/prisma");
@@ -28,7 +38,10 @@ const {
   collectRoutes,
   invoke,
   setMultiUserMode,
+  createUser,
 } = require("../endpoints/support/routeHarness");
+const { makeJWT } = require("../../utils/http");
+const { EncryptionManager } = require("../../utils/EncryptionManager");
 const { dumpENV } = require("../../utils/helpers/updateENV");
 const { utilEndpoints } = require("../../endpoints/utils");
 
@@ -39,6 +52,7 @@ const originalEnv = process.env;
 beforeEach(() => {
   process.env = { ...originalEnv };
   delete process.env.DISABLE_METRICS_ENDPOINT;
+  delete process.env.AUTH_TOKEN;
   prisma.__reset();
   setMultiUserMode(prisma, true);
 });
@@ -91,12 +105,87 @@ describe("GET /utils/metrics: Schalter DISABLE_METRICS_ENDPOINT", () => {
   });
 
   test("nicht gesetzt oder anders gesetzt: Antwort wie bisher", async () => {
+    const user = createUser(prisma, "admin");
     for (const value of [undefined, "false"]) {
       if (value !== undefined) process.env.DISABLE_METRICS_ENDPOINT = value;
-      const result = await invoke(metrics);
+      const result = await invoke(metrics, { token: user.token });
 
       expect(result.statusCode).toBe(200);
       expect(result.body).toMatchObject({ online: true, mode: "multi-user" });
     }
+  });
+});
+
+describe("metrics_ohne_anmeldung (F3)", () => {
+  const FULL = [
+    "online",
+    "version",
+    "mode",
+    "vectorDB",
+    "storage",
+    "appVersion",
+  ];
+  // Token im Einzelbenutzerbetrieb mit Passwort, gebaut wie von
+  // POST /request-token: p ist das verschlüsselte Passwort.
+  const singleUserToken = (password) =>
+    makeJWT({ p: new EncryptionManager().encrypt(password) });
+
+  test("Mehrbenutzer ohne Token: nur online", async () => {
+    const result = await invoke(metrics);
+
+    expect(result.statusCode).toBe(200);
+    expect(result.body).toEqual({ online: true });
+  });
+
+  test("Mehrbenutzer mit ungültigem Token oder gesperrtem Nutzer: nur online", async () => {
+    const suspended = createUser(prisma, "admin");
+    prisma.__rows("users").find((row) => row.id === suspended.id).suspended = 1;
+
+    for (const token of ["kein-jwt", suspended.token]) {
+      const result = await invoke(metrics, { token });
+      expect(result.body).toEqual({ online: true });
+    }
+  });
+
+  test.each(["default", "manager", "admin"])(
+    "Mehrbenutzer, angemeldet als %s: Antwort wie bisher",
+    async (role) => {
+      const user = createUser(prisma, role);
+
+      const result = await invoke(metrics, { token: user.token });
+
+      expect(result.statusCode).toBe(200);
+      expect(Object.keys(result.body).sort()).toEqual([...FULL].sort());
+      expect(result.body).toMatchObject({ online: true, mode: "multi-user" });
+    }
+  );
+
+  test("Einzelbenutzer ohne Passwort: Antwort wie bisher", async () => {
+    setMultiUserMode(prisma, false);
+
+    const result = await invoke(metrics);
+
+    expect(Object.keys(result.body).sort()).toEqual([...FULL].sort());
+    expect(result.body.mode).toBe("single-user");
+  });
+
+  test("Einzelbenutzer mit Passwort: ohne Token nur online, mit Token wie bisher", async () => {
+    setMultiUserMode(prisma, false);
+    process.env.AUTH_TOKEN = "instanz-passwort";
+
+    expect((await invoke(metrics)).body).toEqual({ online: true });
+    const wrong = await invoke(metrics, { token: singleUserToken("falsch") });
+    expect(wrong.body).toEqual({ online: true });
+    const result = await invoke(metrics, {
+      token: singleUserToken("instanz-passwort"),
+    });
+    expect(Object.keys(result.body).sort()).toEqual([...FULL].sort());
+  });
+
+  test("Schalter DISABLE_METRICS_ENDPOINT geht vor: 404 auch angemeldet", async () => {
+    process.env.DISABLE_METRICS_ENDPOINT = "true";
+    const user = createUser(prisma, "admin");
+
+    expect((await invoke(metrics, { token: user.token })).statusCode).toBe(404);
   });
 });

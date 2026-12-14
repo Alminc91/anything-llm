@@ -3,11 +3,22 @@ const { SystemSettings } = require("../models/systemSettings");
 function utilEndpoints(app) {
   if (!app) return;
 
-  app.get("/utils/metrics", async (_, response) => {
+  app.get("/utils/metrics", async (request, response) => {
     if (process.env.DISABLE_METRICS_ENDPOINT === "true")
       return response.sendStatus(404).end();
 
     try {
+      // UP-01a F3: Ohne Anmeldung nur, dass die Instanz läuft. Version,
+      // Modus, Vektor-DB und Plattenbelegung nur für angemeldete Nutzer
+      // (die Oberfläche schickt ihr Token mit, System.fetchAppVersion).
+      // Erst hier geladen: validatedRequest lädt über EncryptionManager und
+      // updateENV models/documents, das wiederum diese Datei braucht.
+      const {
+        passesValidatedRequest,
+      } = require("../utils/middleware/validatedRequest");
+      if (!(await passesValidatedRequest(request)))
+        return response.status(200).json({ online: true });
+
       const metrics = {
         online: true,
         version: getGitVersion(),

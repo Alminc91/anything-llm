@@ -828,9 +828,12 @@ const System = {
       : { version: null, lastFetched: 0 };
 
     if (!!version && Date.now() - lastFetched < 3_600_000) return version;
+    // UP-01a F3: Version, Modus und Plattenbelegung gibt der Server nur
+    // angemeldeten Nutzern; ohne Token antwortet er nur { online: true }.
     const newVersion = await fetch(`${API_BASE}/utils/metrics`, {
       method: "GET",
       cache: "no-cache",
+      headers: baseHeaders(),
     })
       .then((res) => {
         if (!res.ok) throw new Error("Could not fetch app version.");
