@@ -628,7 +628,7 @@ const TRANSLATIONS = {
     "clear-chats": "Chats löschen",
     "confirm-clear":
       "Möchten Sie wirklich alle Chats löschen?\n\nDiese Aktion kann nicht rückgängig gemacht werden.",
-    "export-success": "Chats erfolgreich als {format} exportiert.",
+    "export-success": "Chats erfolgreich als {{format}} exportiert.",
     "export-failed": "Export der Chats fehlgeschlagen.",
     "cleared-all": "Alle Chats wurden gelöscht.",
     "previous-page": "Vorherige Seite",
