@@ -35,6 +35,13 @@ const {
   noticeLookupFallback,
   COURSE_NUMBER_FTS_LIMIT,
 } = require("./courseNumberLookup");
+const {
+  INFO_POOL,
+  INFO_SEARCH_TIMEOUT_MS,
+  infoSlotsOff,
+  missingInfoPages,
+  selectInfoSlots,
+} = require("./infoSlots");
 const path = require("path");
 
 // KIE-480: DataFusion NULL-cast types for the structured course-metadata
@@ -868,7 +875,10 @@ class LanceDb extends VectorDatabase {
    * @param {string[]} [params.filterIdentifiers=[]]
    * @param {object|null} [params.selection] - Auswahlstufe (resolveCourseSelection);
    *   null/disabled = Verhalten wie vor der Stufe (Reranker-topK = topN).
-   * @returns {Promise<{contextTexts:string[], sourceDocuments:object[], scores:number[]}>}
+   * @param {number|null} [params.poolTopK] - Infoplätze (infoSlots.js): So
+   *   viele Kandidaten gibt der Reranker zurück, sie stehen zusätzlich in
+   *   `pool`. Auswahl und Suchspur sehen weiter nur die bisherige Menge.
+   * @returns {Promise<{contextTexts:string[], sourceDocuments:object[], scores:number[], pool?:object[]}>}
    */
   async hybridRerankedSimilarityResponse({
     client,
@@ -882,6 +892,7 @@ class LanceDb extends VectorDatabase {
     exclusion = null,
     trace = null,
     selection = null,
+    poolTopK = null,
   }) {
     const collection = await client.openTable(namespace);
     const { hybridWeight, retrievalTopK, armSplit, instruction } =
@@ -998,13 +1009,29 @@ class LanceDb extends VectorDatabase {
     const selectionOn = selection?.enabled === true;
     const rerankTopK = selectionOn ? Math.max(topN, SELECTION_POOL_MIN) : topN;
 
+    const toSource = (item) => {
+      const { rrf_score, rerank_score, rerank_corpus_id, ...rest } = item;
+      // Only real reranker relevance scores ([0,1]) are meaningful in the
+      // citation UI; on RRF fallback the tiny fused score is omitted so the
+      // UI's !!score guard hides the misleading "2% match" percentage.
+      return {
+        ...rest,
+        ...(typeof rerank_score === "number" ? { score: rerank_score } : {}),
+      };
+    };
+
     let ordered = candidates;
     const rerankStart = Date.now();
     await reranker
-      .rerank(query, candidates, { topK: rerankTopK })
+      .rerank(query, candidates, {
+        topK: poolTopK === null ? rerankTopK : Math.max(rerankTopK, poolTopK),
+      })
       .then((rerankResults) => {
-        if (Array.isArray(rerankResults) && rerankResults.length > 0)
-          ordered = rerankResults;
+        if (!Array.isArray(rerankResults) || rerankResults.length === 0) return;
+        ordered = rerankResults;
+        if (poolTopK === null) return;
+        result.pool = rerankResults.slice(0, poolTopK).map(toSource);
+        ordered = rerankResults.slice(0, rerankTopK);
       })
       .catch((e) => {
         // Belt-and-suspenders: the reranker contract is non-throwing, but if a
@@ -1029,16 +1056,10 @@ class LanceDb extends VectorDatabase {
 
     for (const item of finalItems) {
       if (result.sourceDocuments.length >= topN) break;
-      const { rrf_score, rerank_score, rerank_corpus_id, ...rest } = item;
+      const { rrf_score, rerank_score } = item;
       const score = typeof rerank_score === "number" ? rerank_score : rrf_score;
-      result.contextTexts.push(rest.text);
-      // Only real reranker relevance scores ([0,1]) are meaningful in the
-      // citation UI; on RRF fallback the tiny fused score is omitted so the
-      // UI's !!score guard hides the misleading "2% match" percentage.
-      result.sourceDocuments.push({
-        ...rest,
-        ...(typeof rerank_score === "number" ? { score: rerank_score } : {}),
-      });
+      result.contextTexts.push(item.text);
+      result.sourceDocuments.push(toSource(item));
       result.scores.push(score);
     }
 
@@ -1734,6 +1755,87 @@ class LanceDb extends VectorDatabase {
   }
 
   /**
+   * Infoplätze: startet die eigene Suche zur Originalfrage, derselbe Aufruf
+   * wie der normale Lauf im Modus hybrid_rerank, nur ohne Metadatenfilter,
+   * Auswahlstufe und Suchspur. Ein Fehler wird hier abgefangen, `outcome`
+   * lehnt nie ab, auch wenn niemand mehr darauf wartet.
+   * @param {Object} params - Parameter von hybridRerankedSimilarityResponse
+   * @param {number[]|null} params.queryVector - null: hier einbetten
+   * @param {object} params.LLMConnector
+   * @returns {{startedAt: number, outcome: Promise<{pool?: object[], failure?: string, ms: number}>}}
+   */
+  startInfoSearch({ LLMConnector, queryVector, ...params }) {
+    const startedAt = Date.now();
+    const run = async () => {
+      const { sourceDocuments } = await this.hybridRerankedSimilarityResponse({
+        ...params,
+        queryVector:
+          queryVector ?? (await LLMConnector.embedTextInput(params.query)),
+        topN: INFO_POOL,
+      });
+      return { pool: sourceDocuments };
+    };
+    return {
+      startedAt,
+      outcome: run()
+        .catch(() => ({ failure: "error" }))
+        .then((result) => ({ ...result, ms: Date.now() - startedAt })),
+    };
+  }
+
+  /**
+   * Infoplätze: bestimmt den Zusatz hinter dem Endergebnis der normalen
+   * Suche (infoSlots.js). Auf die eigene Suche wird nur gewartet, wenn
+   * Infoseiten fehlen, und höchstens INFO_SEARCH_TIMEOUT_MS ab ihrem Start.
+   * Jeder Fehler heißt: kein Zusatz, eine Zeile im Log ohne Fehlertext, der
+   * die Frage enthalten könnte.
+   * @param {Object} params
+   * @param {string} params.namespace
+   * @param {object[]} params.chosen - Endergebnis der normalen Suche
+   * @param {object[]} [params.pool] - Pool des normalen Laufs
+   * @param {object|null} params.infoSearch - startInfoSearch, hat Vorrang
+   * @param {{infoSlots:number, infoMinScore:number}} params.settings
+   * @returns {Promise<object>} Eingabe von SearchTrace.infoSlotsBlock
+   */
+  async fillInfoSlots({ namespace, chosen, pool = [], infoSearch, settings }) {
+    const info = { active: true, ownSearch: infoSearch !== null };
+    if (missingInfoPages(chosen, settings.infoSlots) === 0)
+      return { ...info, reason: "enough" };
+
+    let found = { pool, ms: null };
+    if (infoSearch) {
+      let timer;
+      const left = infoSearch.startedAt + INFO_SEARCH_TIMEOUT_MS - Date.now();
+      found = await Promise.race([
+        infoSearch.outcome,
+        new Promise((resolve) => {
+          timer = setTimeout(
+            () => resolve({ failure: "timeout", ms: INFO_SEARCH_TIMEOUT_MS }),
+            Math.max(0, left)
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
+    }
+    const rows = found.pool ?? [];
+    const failure =
+      found.failure ??
+      (rows.length > 0 && !rows.some((row) => Number.isFinite(row.score))
+        ? "degraded"
+        : null);
+    if (failure) {
+      this.logger(`infoSlots: ${namespace}: ohne Zusatzquellen (${failure})`);
+      return { ...info, active: false, reason: failure, ms: found.ms };
+    }
+    const added = selectInfoSlots({ chosen, pool: rows, settings });
+    return {
+      ...info,
+      reason: added.length > 0 ? null : "no_match",
+      ms: found.ms,
+      added,
+    };
+  }
+
+  /**
    * Performs a similarity search on a namespace, dispatching by search mode.
    *
    * Modes (KIE-471):
@@ -1757,7 +1859,11 @@ class LanceDb extends VectorDatabase {
    *   filters (KIE-480), validated via sanitizeSearchFilters and applied as
    *   a .where() prefilter in ALL modes. Invalid fields are dropped; legacy
    *   tables without the metadata columns fall back to unfiltered queries.
-   * @returns {Promise<{contextTexts:string[], sources:object[], message:(string|false)}>}
+   * @param {string|null} [params.infoQuery=null] - Originalfrage des
+   *   Besuchers für die Infoplätze (infoSlots.js), nur im Widget-Chat. Der
+   *   Zusatz kommt getrennt in `infoSources` (Feld fehlt ohne Zusatz),
+   *   `contextTexts` und `sources` bleiben davon unberührt.
+   * @returns {Promise<{contextTexts:string[], sources:object[], message:(string|false), infoSources?:object[]}>}
    */
   async performSimilaritySearch({
     namespace = null,
@@ -1770,6 +1876,7 @@ class LanceDb extends VectorDatabase {
     rerank = false,
     filters = null,
     filtersPromise = null,
+    infoQuery = null,
   }) {
     // Attach the rejection handler synchronously, before the first await —
     // a caller-started promise must never surface as an unhandled rejection.
@@ -1872,6 +1979,25 @@ class LanceDb extends VectorDatabase {
             traceLevel,
           })
         : null;
+    // Infoplätze (infoSlots.js): Ist die Suchfrage die Originalfrage und kein
+    // Filter aktiv, reicht der Pool des normalen Laufs, sonst läuft eine
+    // eigene Suche parallel dazu.
+    const infoOff = infoQuery ? infoSlotsOff({ mode, selection }) : "no_query";
+    const sharedPool =
+      infoOff === null && infoQuery === input && !filtersToWhere(activeFilters);
+    const infoSearch =
+      infoOff === null && !sharedPool
+        ? this.startInfoSearch({
+            client,
+            namespace,
+            query: infoQuery,
+            queryVector: infoQuery === input ? queryVector : null,
+            LLMConnector,
+            similarityThreshold,
+            filterIdentifiers,
+            exclusion,
+          })
+        : null;
     // Ein Suchlauf hat Treffer (Lockerung unten), wenn der Suchmodus etwas
     // fand oder ein Kurs mit der Nummer die Bedingung des Laufs erfüllt, wie
     // vorher mit der Bedingung in der Kursnummernsuche. Geprüft wird das nur,
@@ -1942,6 +2068,7 @@ class LanceDb extends VectorDatabase {
             exclusion,
             trace,
             selection,
+            poolTopK: sharedPool ? INFO_POOL : null,
           });
         default:
           return await this.similarityResponse({
@@ -1998,7 +2125,19 @@ class LanceDb extends VectorDatabase {
       trace
     );
 
+    const info =
+      infoOff === null
+        ? await this.fillInfoSlots({
+            namespace,
+            chosen: result.sourceDocuments,
+            pool: run.result.pool,
+            infoSearch,
+            settings: selection.settings,
+          })
+        : { reason: infoOff };
+
     if (trace) {
+      if (infoQuery) trace.infoSlots = SearchTrace.infoSlotsBlock(info);
       trace.totalMs = Date.now() - traceStart;
       trace.relaxed = relaxNote !== null;
       SearchTrace.writeTrace(trace);
@@ -2028,6 +2167,14 @@ class LanceDb extends VectorDatabase {
       contextTexts: relaxNote ? [relaxNote, ...contextTexts] : contextTexts,
       sources: this.curateSources(sources),
       message: false,
+      // Ohne Startvermerk: Eine Infoseite hat nie ein gültiges start_date.
+      ...(info.added?.length > 0
+        ? {
+            infoSources: this.curateSources(
+              info.added.map(({ row }) => ({ ...row, infoSlot: true }))
+            ),
+          }
+        : {}),
     };
   }
 

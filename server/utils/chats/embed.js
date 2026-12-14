@@ -206,6 +206,9 @@ async function streamChatWithForEmbed(
           namespace: embed.workspace.slug,
           filtersPromise,
           input: searchQuery,
+          // Infoplätze (KIE-606): Infoseiten zur Originalfrage des Besuchers,
+          // getrennt zurück als infoSources
+          infoQuery: message,
           LLMConnector,
           similarityThreshold: embed.workspace?.similarityThreshold,
           topN: embed.workspace?.topN,
@@ -239,9 +242,19 @@ async function streamChatWithForEmbed(
     searchResults: vectorSearchResults.sources,
     history: rawHistory,
     filterIdentifiers: pinnedDocIdentifiers,
-    excludeSource: inventoryGuard?.hidesSource ?? null,
+    // Infoplätze früherer Antworten nie im Rückgriff: Er bleibt derselbe wie
+    // ohne Zusatz (KIE-606, HC1).
+    excludeSource: (source) =>
+      source.infoSlot === true || !!inventoryGuard?.hidesSource(source),
   });
   inventoryGuard?.report();
+
+  // Infoplätze hinter die heutige Auswahl, so behalten ihre Blöcke die
+  // Nummer [CONTEXT n]. Was der Rückgriff schon brachte, kommt nicht doppelt.
+  const windowIds = new Set(filledSources.sources.map(({ id }) => id));
+  const infoSources = (vectorSearchResults.infoSources ?? []).filter(
+    ({ id }) => !windowIds.has(id)
+  );
 
   // Why does contextTexts get all the info, but sources only get current search?
   // This is to give the ability of the LLM to "comprehend" a contextual response without
@@ -276,9 +289,16 @@ async function streamChatWithForEmbed(
   // und unbekannte Adressen entfernt, Kurszahl zu bekannten Adressen weg).
   // Nur im Kurskarten-Modus (R1-D4, NAK-9) gibt es weder Kette noch Prüfer
   // (alles wie vorher).
-  const chained = await buildChainedContext(contextTexts, filledSources, {
-    enabled: !cardsOn,
-  });
+  const chained = await buildChainedContext(
+    contextTexts,
+    {
+      contextTexts: [
+        ...filledSources.contextTexts,
+        ...infoSources.map(({ text }) => text),
+      ],
+    },
+    { enabled: !cardsOn }
+  );
   contextTexts = chained.contextTexts;
   const overviewLinks = createOverviewLinkGuard({
     contextTexts,
@@ -287,7 +307,8 @@ async function streamChatWithForEmbed(
     storedChats: rawHistory,
   });
   sources = [...sources, ...vectorSearchResults.sources];
-  // Quelle je Kontextblock [CONTEXT n] (n = Index in contextTexts)
+  // Quelle je Kontextblock [CONTEXT n] (n = Index in contextTexts); die
+  // Infoplätze dahinter fehlen bewusst, sie ergeben nie eine Kurskarte
   const contextSources = [...pinnedSources, ...filledSources.sources];
 
   // If in query mode and no sources are found in current search or backfilled from history, do not
@@ -511,7 +532,7 @@ async function streamChatWithForEmbed(
     response: {
       text: completeText,
       type: chatMode,
-      sources,
+      sources: [...sources, ...infoSources],
       ...(courseSources.length > 0 ? { courseSources } : {}),
       ...(courseCardsAnnounced > 0 ? { courseCardsAnnounced } : {}),
       ...(courseCardsMarker ? { courseCardsMarker } : {}),

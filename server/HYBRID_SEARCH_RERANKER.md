@@ -389,6 +389,64 @@ gelten für den Suchmodus.
 
 ---
 
+## 3h. Infoplätze: echte Infoseiten zur Originalfrage (Widget-Chat)
+
+`server/utils/vectorDbProviders/lance/infoSlots.js` (KIE-606, Spezifikation
+`issues/KIE-606-infoplaetze.md`): Enthält die Auswahl einer Widget-Antwort weniger als 2 echte
+Infoseiten (Kontakt, AGB, Anmeldung …), hängt der Server bis dahin welche an, gefunden mit der
+**Originalfrage** des Besuchers. Anlass: Der Query Rewriter macht aus „Öffnungszeiten“ nach einer
+Yoga-Frage „Öffnungszeiten für Yoga-Kurse“, und bei Kursfragen lässt die Auswahlstufe (3f)
+höchstens ein Nicht-Kurs-Dokument zu; die Kontaktseite oder die AGB kamen so nicht an. Gemessen
+am 14.12.2026 (243 Fragen mit bekannter Zielseite): Zielseite unter den Quellen 111 → 191.
+
+1. **Heutige Auswahl unverändert:** gleiche Dokumente in gleicher Reihenfolge, der Zusatz steht
+   dahinter. `performSimilaritySearch` gibt ihn getrennt in `infoSources` zurück (Feld fehlt ohne
+   Zusatz), nur mit dem Parameter `infoQuery`, den allein `utils/chats/embed.js` übergibt.
+   Workspace-Chat, API, OpenAI-kompatibler Chat, Vektorsuche-API und Agenten bleiben wie vorher.
+2. **Echte Infoseite:** kein Kurs (kein gültiges `start_date`, keine Zeile `Kursnummer:`), der
+   Titel gehört nicht zu Übersichten, Kurssuche- oder Lehrkräfte-Seiten (Namensregel
+   `OVERVIEW_TITLE`) und nicht zu eigenen Wissenstexten (Titel beginnt mit `bamf_` oder enthält
+   `wissensmodul`). Wissenstexte zählen in der Auswahl nicht mit und kommen nie auf einen
+   Infoplatz; in der normalen Auswahl bleiben sie wie vorher.
+3. **Zusatz:** aus den bis zu 50 Kandidaten zur Originalfrage in Reranker-Folge die ersten
+   fehlenden echten Infoseiten mit Reranker-Score ≥ 0,02, deren Abschnitt (gleiche id) noch nicht
+   gewählt ist. Gezählt wird im Endergebnis der Suche, also nach Auswahlstufe und
+   Kursnummernsuche. Angeheftete Dokumente und veraltete Kurse bleiben draußen.
+4. **Suche:** Ist die Suchfrage die Originalfrage und kein Metadatenfilter aktiv, reicht der Pool
+   des normalen Laufs: Der Reranker gibt dann bis zu 50 Kandidaten zurück, die Auswahlstufe sieht
+   weiter nur die ersten `max(topN, 12)`. Sonst läuft dieselbe Suchfunktion ein zweites Mal
+   parallel, mit der Originalfrage und ohne Metadatenfilter (höchstens eine Einbettung und ein
+   Reranker-Aufruf mehr, kein LLM-Aufruf). Der Pool ist nie größer als `reranker_retrieval_topk`;
+   gemessen ist die Regel mit 50.
+5. **Fehler:** Wirft die eigene Suche, dauert sie länger als 3 s oder kommen keine
+   Reranker-Scores, bleibt die Antwort wie ohne Zusatz. Im Log steht eine Zeile
+   `infoSlots: <Workspace>: ohne Zusatzquellen (error|timeout|degraded)` ohne Fragetext.
+6. **Speichern:** Der Zusatz steht am Ende der gespeicherten `sources` mit `infoSlot: true`. Der
+   Rückgriff späterer Antworten (`fillSourceWindow`) überspringt diese Quellen. Kurskarten und
+   `courseSources` entstehen nie aus einem Infoplatz.
+
+Aktiv nur im Modus `hybrid_rerank` und nur, wenn die Auswahlstufe an ist (`course_selection` und
+Tabelle mit Kursspalten).
+
+| Steuerung | Wert |
+|---|---|
+| Env `INFO_SLOTS` | Zahl echter Infoseiten, bis zu der aufgefüllt wird, Standard `2`, ganze Zahl 0 bis 2; `0` schaltet die Regel ab (keine Zusatzsuche, Ergebnis wie 8.3, Rückweg ohne Neubau); ungültige Werte → Standard, einmal ein Hinweis `[Auswahlstufe]` im Log; leer gilt als nicht gesetzt |
+| Env `INFO_SLOTS_MIN_SCORE` | Mindestscore des Rerankers für einen Infoplatz, Standard `0.02`, 0 bis 1 mit Dezimalpunkt; ungültige Werte → Standard, einmal ein Hinweis im Log |
+
+Beide wie die `COURSE_SELECTION_*`-Werte in der Umgebung des Containers setzen: Beim Speichern
+von Einstellungen schreibt der Server seine `.env` neu und übernimmt sie nicht.
+
+**Search-Trace:** Block `infoSlots` (nur bei Anfragen mit `infoQuery`) mit `active`, `reason`,
+`ownSearch` (eigene Suche gestartet), `ms` (Dauer der eigenen Suche, sonst `null`) und `added` je
+Zusatz (id, title, score, rerankRank 0-basiert im Pool der Originalfrage). `reason` ist `null`,
+wenn es einen Zusatz gab, sonst `enough` (schon genug Infoseiten, auf die eigene Suche wird nicht
+gewartet), `no_match`, bei `active: false` `off` (`INFO_SLOTS=0`), `mode`, `no_selection` (Grund
+in `selection.reason`), `error`, `timeout` oder `degraded`. `added` nennt den Zusatz der Suche;
+kam ein Abschnitt schon über den Rückgriff in den Kontext, lässt der Widget-Chat ihn weg. Die
+Originalfrage steht auch bei `full` nicht im Block, alle übrigen Felder sind wie ohne Zusatz.
+
+---
+
 ## 4. Two supported wire formats
 
 The external `GenericReranker` speaks two HTTP shapes. Scores are always mapped
