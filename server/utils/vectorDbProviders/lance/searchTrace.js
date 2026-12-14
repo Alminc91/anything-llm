@@ -121,6 +121,35 @@ function selectionBlock(selection, result, poolTopK) {
 }
 
 /**
+ * Trace-Block der Infoplätze (infoSlots.js): aktiv ja/nein, Grund ohne
+ * Zusatz, eigene Suche ja/nein mit Dauer und je Zusatz id, title, Score und
+ * Rang im Pool der Originalfrage (rerankRank, 0-basiert). Die Originalfrage
+ * steht nie in der Spur, auch nicht bei Stufe "full".
+ * @param {{active?:boolean, reason?:string|null, ownSearch?:boolean,
+ *   ms?:number|null, added?:{row:object, rerankRank:number}[]}} info
+ * @returns {object}
+ */
+function infoSlotsBlock({
+  active = false,
+  reason = null,
+  ownSearch = false,
+  ms = null,
+  added = [],
+}) {
+  return {
+    active,
+    reason,
+    ownSearch,
+    ms,
+    added: added.map(({ row, rerankRank }) => ({
+      ...docRef(row),
+      score: round(row.score),
+      rerankRank,
+    })),
+  };
+}
+
+/**
  * Startet einen Trace für eine Suche.
  * @param {Object} params
  * @param {string} params.namespace
@@ -175,5 +204,6 @@ module.exports = {
   docRef,
   round,
   selectionBlock,
+  infoSlotsBlock,
   CAPTURE_TOP_N,
 };
