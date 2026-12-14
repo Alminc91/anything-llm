@@ -22,10 +22,10 @@ Advisory-Kennungen stammen aus der Nachricht des Upstream-Commits. Mit ¹ markie
 | k. A. | `f5fa03f47` | `ec3a775df` | Markdown-Renderer maskiert `src`, `alt` und `href`; Diagrammbeschriftungen laufen über DOMPurify. |
 | GHSA-jwqg-jfg3-x5vv | `4f3f77119` | `404078aa7` | Sprachausgabe (`tts`) nur für eigene Chats. |
 | GHSA-h349-hp2v-8rhw | `9d714f95c` | `56123ba90` | Beim Wechsel in den Mehrbenutzermodus werden Mobilgeräte ohne Nutzer dem Admin zugeordnet. |
-| k. A. | `ef06f33c6` | `a479926b3` | Collector sperrt Adressen 169.254.x.x (Link-Local, Cloud-Metadaten). |
+| k. A. | `ef06f33c6` | `a479926b3` | Collector weist wörtliche IPv4-Adressen 169.x.x.x im Link ab (u. a. 169.254.169.254); Hostnamen, IPv6-Schreibweisen und Weiterleitungen werden nicht geprüft, laut Upstream kein Sicherheitsmerkmal. |
 | k. A. | `c0e941488` | `034f43748` | `DISABLE_SWAGGER_DOCS` bleibt beim Speichern der Einstellungen in der `.env` erhalten. |
 | k. A. | `0002d229d` | `969faaa2a` | `isWithin` löst Pfade selbst auf und erkennt Windows-Trenner. |
-| k. A. | `0f42baade` | `1e0a9158d` | Schalter `EMBED_REQUIRE_ALLOWLIST` sperrt Embeds ohne Allowlist (eingebaut, in der Flotte nicht gesetzt). |
+| k. A. | `0f42baade` | `1e0a9158d` | Schalter `EMBED_REQUIRE_ALLOWLIST` sperrt Embeds ohne Allowlist (eingebaut, standardmäßig nicht gesetzt). |
 | k. A. | `a9e3c0585` | `dfbc6a450` | Thread-Suche in der Middleware an den geprüften Workspace gebunden. |
 | GHSA-r872-gr59-vf5w | `34a42a33e` | `e232c5eba` | Einbetten geparster Chat-Dateien an Nutzer und Workspace gebunden. |
 | k. A. | `9dbc31b55` | `faf250c18` | Folgefix zu `0f42baade`: verdrehte Bedingung des Allowlist-Schalters korrigiert. |
@@ -38,7 +38,7 @@ Advisory-Kennungen stammen aus der Nachricht des Upstream-Commits. Mit ¹ markie
 | k. A. | `7a8e18451` | `ee378ab82` | Verlauf der Systemprompts nur für admin und manager. |
 | k. A. | `7383d730a` | `d46db0c81` | Embed-API nimmt `allowlist_domains` auch als Array; eine bestehende Allowlist wird nicht mehr gelöscht. |
 | GHSA-8wh8-3v68-whwj | `08ff2c733` | `ed8e16fd1` | Embed-Chats lösen keine Nutzeridentität aus der Anfrage in den Systemprompt auf. |
-| GHSA-3f4c-xj8r-h4cr | `37b332097` | `0c3e83603` | Dokumentpfade werden gegen den Dokumentenordner geprüft und normalisiert gespeichert. |
+| GHSA-3f4c-xj8r-h4cr | `37b332097` | `0c3e83603` | Dokumentpfade, die roh aus dem Dokumentenordner führen, werden abgewiesen; Lesen angehefteter Dokumente und Schreiben des Live-Sync prüfen den Pfad erneut. |
 | k. A. | `ec6dada82` | `2b80794c9` | Ein nicht lesbarer WebSocket-Frame des Agenten wird ignoriert und beendet den Server nicht mehr. |
 | k. A. | `dee82c8d8` | `d8cf67cd2` | Allowlist-Einträge werden als Browser-Origins verglichen. |
 | CVE-2026-21484 ¹, GHSA-47vr-w3vm-69ch ¹ | `033930f18` | `af6b543c9` | Gleiche Fehlermeldung und gleiche Laufzeit bei unbekanntem Benutzernamen und falschem Passwort. |
@@ -60,7 +60,7 @@ Advisory-Kennungen stammen aus der Nachricht des Upstream-Commits. Mit ¹ markie
 
 ## Fork-eigene Gegenstücke
 
-Dieselben Lücken an Stellen, die es nur im Fork gibt. Diese Commits nennen keinen Upstream-Hash (außer F5).
+Dieselben Lücken an Stellen, die es nur im Fork gibt (F1 bis F5), dazu Härtungen und Korrekturen aus der Prüfung des Pakets (K1 bis K7). Diese Commits nennen keinen Upstream-Hash (außer F5).
 
 | Nr. | Fork-Commit | Kurzbeschreibung |
 |---|---|---|
@@ -69,10 +69,17 @@ Dieselben Lücken an Stellen, die es nur im Fork gibt. Diese Commits nennen kein
 | F3 | `9912fc48f` | `/api/utils/metrics` liefert ohne Anmeldung nur noch `{ online: true }`. |
 | F4 | `599f18151` | `setup-complete` liefert ohne Anmeldung keine Basis-Adressen, keinen Speicherpfad und keine Modellnamen mehr. |
 | F5 | `60b1c894f` | Passwort-Eingabefelder aus `cc33b05c8` in den bestehenden Dialogen des Forks; der Upstream-Umbau auf `lib/Modal` ist nicht übernommen. |
+| K1 | `b2cd7104a` | Seite der Ersteinrichtung: Instanz- und Admin-Passwort mit Auge zum Gedrückthalten, wie in `cc33b05c8` (Ergänzung zu F5). |
+| K2 | `094cfa138` | Ein ausgeblendeter, aber aktiver Menüpunkt der Einstellungen führt nicht mehr zur Fehlerseite (`/settings/security` im Mehrbenutzermodus); die Referenz wird wie im Upstream-Stand geprüft. |
+| K3 | `47e796f7e` | Die Meldung nach dem Chat-Export nennt das Format (Platzhalter `{{format}}` in de und en). |
+| K4 | `ce3666f9f` | Das Image belegt die Zeitzone mit `TZ=Europe/Berlin` vor; ein Wert aus der Umgebung des Containers hat Vorrang. |
+| K5 | `49bfd38fd` | Text-Bodies (`text/plain`) mit ungültigem JSON werden zentral mit 400 abgewiesen, statt in der Route den Serverprozess zu beenden. Gültige Text-Bodies erreichen die Route unverändert. |
+| K6 | `9badcf1a5` | Ein Upload mit einem Dateinamen nur aus Leerraum endet mit der Fehlerantwort des Uploads statt mit dem Ende des Serverprozesses. |
+| K7 | `20cfdcf64` | Mehrfache Schrägstriche im Pfad werden vor den Parsern zusammengefasst; die 1-MB-Grenze der Widget-Routen gilt damit für jede Schreibweise des Pfads. Die Query bleibt unverändert. |
 
 ## Zurückgestellt
 
-Im Fork verwundbar, aber nicht in diesem Paket.
+Nicht Teil dieses Pakets.
 
 | Upstream-Commit | Upstream-Titel | Grund |
 |---|---|---|
@@ -80,7 +87,7 @@ Im Fork verwundbar, aber nicht in diesem Paket.
 | `eb4e7ca1f` | Add scopes to developer API keys (#7227) | Eingeschränkte API-Schlüssel: großes Feature mit Migration, hängt an der Rechte-Registry (`0aa6b8398`); kommt mit dem Merge. |
 | `61298c1c8` | fix: regenerate and edit should still count toward daily message limit (#6785) | Tageslimit bei Neu-Generieren: greift in die Chat-Zeilen ein, an denen Kontingent und Zählerbuch hängen; UP-06. |
 | `b8c8aafa9` | fix: enforce daily message limit on agent session follow-ups (#6918) | Tageslimit in Agent-Sitzungen: Kontingentlogik des Agenten; UP-06. |
-| `da6685510` | Fix JSON body corruption when agent flow variables contain quotes (#6402) | JSON-Body der Agent-Flows: ändert das Verhalten des API-Call-Blocks, den der KuferSQL-Flow nutzt; mit Flow-Test in UP-01b. |
+| `da6685510` | Fix JSON body corruption when agent flow variables contain quotes (#6402) | JSON-Body der Agent-Flows: ändert das Verhalten des API-Call-Blocks; mit eigenem Flow-Test in UP-01b. |
 | `73534f40f` | fix: end JSON body strings at a quote after an escaped backslash in agent flows (#7018) | Folgefix zu `da6685510`, gehört dazu; UP-01b. |
 
 ## Bewusst nicht übernommen (kein Teil der Sicherheitsprüfung)
@@ -89,7 +96,7 @@ Upstream-Korrekturen an Nachbarzeilen eines übernommenen Fixes. Sie beheben Fun
 
 | Upstream-Commit | Upstream-Titel | Grund |
 |---|---|---|
-| `52ee9c9e2` | fix: report a failed password update instead of always answering success (#6245) | Nachbarzeilen der Sternchen-Prüfung in `/system/update-password` (Passwort einer Instanz ohne Mehrbenutzermodus). Der Endpunkt antwortet im Mehrbenutzermodus sofort mit 401; die Flotte läuft im Mehrbenutzermodus. |
+| `52ee9c9e2` | fix: report a failed password update instead of always answering success (#6245) | Nachbarzeilen der Sternchen-Prüfung in `/system/update-password` (Passwort einer Instanz ohne Mehrbenutzermodus). Der Endpunkt antwortet im Mehrbenutzermodus sofort mit 401; die Korrektur betrifft nur den Betrieb ohne Mehrbenutzermodus. |
 | `30a78124f` | fix: save turning password protection off so it survives a restart (#6562) | Gleicher Endpunkt, gleicher Grund: Das Abschalten des Passwortschutzes wird nicht in die `.env` geschrieben, das betrifft nur Instanzen ohne Mehrbenutzermodus. |
 
 ## Nicht anwendbar
@@ -122,4 +129,4 @@ Grund für alle Zeilen: Die betroffene Funktion fehlt im Fork; der Fix kommt mit
 
 ## Betriebshinweis
 
-`EMBED_REQUIRE_ALLOWLIST` greift bei jedem gesetzten Wert, auch bei `false` oder einem leeren Wert: Geprüft wird nur, ob die Variable gesetzt ist (Verhalten von Upstream). Ist sie gesetzt, antworten Embeds ohne Allowlist nicht mehr. In der Flotte wird sie nicht gesetzt; zum Abschalten die Zeile entfernen, nicht auf `false` setzen.
+`EMBED_REQUIRE_ALLOWLIST` greift bei jedem gesetzten Wert, auch bei `false` oder einem leeren Wert: Geprüft wird nur, ob die Variable gesetzt ist (Verhalten von Upstream). Ist sie gesetzt, antworten Embeds ohne Allowlist nicht mehr. Standardmäßig ist sie nicht gesetzt; zum Abschalten die Zeile entfernen, nicht auf `false` setzen.
