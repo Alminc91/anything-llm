@@ -129,7 +129,8 @@ async function passesValidatedRequest(request) {
     await validatedRequest(request, probe, () => {
       passed = true;
     });
-  } catch {
+  } catch (error) {
+    console.error("passesValidatedRequest:", error.message);
     return false;
   }
   return passed;
