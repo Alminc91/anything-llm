@@ -25,14 +25,25 @@
 //   Server Text-Bodies einmal nach den Parsern und antwortet bei kaputtem
 //   JSON mit 400 wie der JSON-Parser. Die Route web-push ist hier die echte;
 //   ersetzt sind nur die Anmeldung und der Versand der Benachrichtigungen.
+// - K7: Die 1-MB-Grenze hing an der Schreibweise des Pfads: /api//embed/…
+//   passte nicht auf den Mount /api/embed, wohl aber auf den Router unter
+//   /api. Der Server fasst doppelte Schrägstriche im Pfad jetzt vor den
+//   Parsern zusammen (wie der Reverse Proxy); die Query bleibt unverändert.
+//   Statische Dateien und die Seiten der Oberfläche kommen weiter an. Die
+//   statischen Dateien liegen im Test in einem eigenen Ordner, die Seiten der
+//   Oberfläche (MetaGenerator) sind ersetzt.
 const crypto = require("crypto");
+const fs = require("fs");
 const http = require("http");
+const os = require("os");
 const path = require("path");
 
 const SERVER_ROOT = path.resolve(__dirname, "../..");
 const EMBED_UUID = "8b3f0a52-1d7e-4c2b-9a10-2f6e1c9d4b77";
 const MB = 1024 * 1024;
 const captured = { app: null };
+const PUBLIC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "body-limit-public-"));
+const STATIC_FILE = 'console.log("Oberfläche");\n';
 const registered = [];
 
 // Prüfrouten an den Pfaden der echten Endpunkte. Sie melden, was der Parser
@@ -132,6 +143,17 @@ beforeAll(async () => {
         registered.push({ user, subscription }),
     },
   }));
+  jest.doMock(path.join(SERVER_ROOT, "utils/boot/MetaGenerator"), () => ({
+    MetaGenerator: class {
+      generate(response) {
+        response.status(200).type("html").send("<!-- Oberfläche -->");
+      }
+      generateManifest(response) {
+        response.status(200).json({});
+      }
+    },
+  }));
+  fs.writeFileSync(path.join(PUBLIC_DIR, "index.js"), STATIC_FILE);
   jest.doMock("dotenv", () => ({ config: jest.fn() }));
   jest.doMock(path.join(SERVER_ROOT, "utils/logger"), () => () => {});
   jest.doMock(path.join(SERVER_ROOT, "utils/helpers"), () => ({
@@ -144,11 +166,16 @@ beforeAll(async () => {
   jest.doMock("@mintplex-labs/express-ws", () => ({ default: jest.fn() }));
   jest.doMock("express", () => {
     const express = jest.requireActual("express");
-    return Object.assign((...args) => {
-      const app = express(...args);
-      captured.app ??= app;
-      return app;
-    }, express);
+    return Object.assign(
+      (...args) => {
+        const app = express(...args);
+        captured.app ??= app;
+        return app;
+      },
+      express,
+      // server/public gibt es nur im Image
+      { static: (_root, options) => express.static(PUBLIC_DIR, options) }
+    );
   });
 
   delete process.env.ENABLE_HTTPS;
@@ -164,6 +191,7 @@ afterAll(async () => {
   // Am alten Stand bleibt eine Anfrage ohne Antwort offen (K5).
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(PUBLIC_DIR, { recursive: true, force: true });
 });
 
 /** POST über HTTP; liefert Status, Kopf und Antworttext. */
@@ -444,5 +472,53 @@ describe("Text-Bodies mit kaputtem JSON (K5)", () => {
         })
       );
     }
+  });
+});
+
+describe("Pfad mit doppelten Schrägstrichen (K7)", () => {
+  // Vorher: Der Mount /api/embed passt nicht auf /api//embed, der Router
+  // unter /api schon; die Route bekam den ganzen Body (200).
+  test.each([
+    `/api//embed/${EMBED_UUID}/stream-chat`,
+    `/api/embed//${EMBED_UUID}//stream-chat`,
+    `//api//embed/${EMBED_UUID}/stream-chat`,
+  ])("embed_413_pfad: Body über 1 MB an %s gibt 413", async (route) => {
+    const response = await post(
+      route,
+      question(MB + 1000),
+      "text/plain;charset=UTF-8"
+    );
+    expect(response.status).toBe(413);
+    expect(json(response)).toEqual({ error: "Request payload too large." });
+
+    const small = await post(route, question(200));
+    expect(small.status).toBe(200);
+    expect(json(small).message).toBe(200);
+  });
+
+  test("query_unveraendert: die Query behält doppelte Schrägstriche", async () => {
+    const response = await get("/api//ping?next=//a//b&x=1");
+    expect(response.status).toBe(200);
+    expect(json(response)).toEqual({
+      url: "/ping?next=//a//b&x=1",
+      query: { next: "//a//b", x: "1" },
+    });
+  });
+
+  test("oberflaeche: statische Dateien und Seiten wie bisher", async () => {
+    for (const route of ["/index.js", "//index.js", "/index"]) {
+      const response = await get(route);
+      expect(response.status).toBe(200);
+      expect(response.text).toBe(STATIC_FILE);
+      expect(response.headers["x-frame-options"]).toBe("DENY");
+    }
+    for (const route of ["/", "/login", "//settings//security?a=1"]) {
+      const response = await get(route);
+      expect(response.status).toBe(200);
+      expect(response.text).toBe("<!-- Oberfläche -->");
+    }
+    const robots = await get("//robots.txt");
+    expect(robots.status).toBe(200);
+    expect(robots.text).toBe("User-agent: *\nDisallow: /");
   });
 });

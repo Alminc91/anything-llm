@@ -51,6 +51,20 @@ if (
   );
 }
 app.use(cors({ origin: true }));
+// Kufer (UP-01a): Collapse repeated slashes in the path before anything below
+// matches on it, as the reverse proxy does. Otherwise /api//embed/... misses
+// the /api/embed mount (and its body limit) while the /api router still
+// serves the route. The query string stays untouched.
+app.use((request, _response, next) => {
+  const queryStart = request.url.indexOf("?");
+  const pathname =
+    queryStart === -1 ? request.url : request.url.slice(0, queryStart);
+  if (pathname.startsWith("/") && pathname.includes("//"))
+    request.url =
+      pathname.replace(/\/{2,}/g, "/") +
+      (queryStart === -1 ? "" : request.url.slice(queryStart));
+  next();
+});
 // Embed endpoints are public-facing and only accept small payloads, so parse them
 // first with a tight limit. The global parsers below skip already-parsed bodies.
 app.use("/api/embed", [
