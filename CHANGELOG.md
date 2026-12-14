@@ -4,6 +4,17 @@ Alle wichtigen Änderungen am AnythingLLM Server werden hier dokumentiert.
 
 ## [Unreleased]
 
+### Infoplätze: bis zu 2 echte Infoseiten zur Originalfrage (KIE-606, 2026-12-14)
+
+- **Anlass:** „Öffnungszeiten“ nach einer Yoga-Frage sucht der Server als „Öffnungszeiten für Yoga-Kurse“, die Kontaktseite kam nicht an (Bludenz); bei Mainz fehlte so die AGB-Seite, und das Modell erfand Rücktrittsfristen.
+- **Regel:** Enthält die Auswahl einer Widget-Antwort weniger als 2 echte Infoseiten, hängt der Server bis dahin welche an, gefunden mit der Originalfrage des Besuchers (Reranker-Score ≥ 0,02, Pool 50). Kurse, Übersichten, Kurssuche- und Lehrkräfte-Seiten sowie eigene Wissenstexte (`bamf_…`, `wissensmodul`) kommen nie auf einen Infoplatz.
+- **Unverändert:** Die heutige Auswahl bleibt Dokument für Dokument gleich, der Zusatz steht dahinter (eigenes Feld `infoSources` von `performSimilaritySearch`, nur mit dem neuen Parameter `infoQuery`). Gespeichert wird er mit `infoSlot: true`; der Rückgriff späterer Antworten überspringt ihn. Kurskarten, `[CONTEXT n]`, Kategorieketten und Link-Prüfer wie vorher. Workspace-Chat, API, OpenAI-kompatibler Chat, Vektorsuche-API und Agenten übergeben `infoQuery` nicht.
+- **Kosten:** kein LLM-Aufruf. Ist die Suchfrage die Originalfrage und kein Metadatenfilter aktiv, bleibt es bei einer Einbettung und einem Reranker-Aufruf; sonst läuft eine zweite Suche parallel. Fehler, mehr als 3 s oder fehlende Reranker-Scores: Antwort wie ohne Zusatz, eine Log-Zeile ohne Fragetext.
+- **Aktiv** nur im Modus `hybrid_rerank` mit eingeschalteter Auswahlstufe (Setting `course_selection`, Tabelle mit Kursdaten).
+- Env `INFO_SLOTS` (Standard `2`, ganze Zahl 0 bis 2; `0` = aus, Ergebnis wie 8.3, Rückweg ohne Neubau) und `INFO_SLOTS_MIN_SCORE` (Standard `0.02`, 0 bis 1); ungültige Werte → Standard mit einmaligem Hinweis `[Auswahlstufe]`. Search-Trace: neuer Block `infoSlots`. Beschreibung in `server/HYBRID_SEARCH_RERANKER.md`, Abschnitt 3h.
+- Keine Schemaänderung, keine Migration, kein neuer Endpunkt.
+- Tests: `infoSlots.test.js` (Einordnung, Auswahl, Stellgrößen), `infoSlotsSearch.test.js` (Suche mit echter LanceDB-Tabelle, Aufrufzahlen, Fehlerfälle, Suchspur), `embedStreamInfoSlots.test.js` (Widget, Rückgriff, Speichern, Kurskarten).
+
 ### Große Anfragen mit `priority` an vLLM (priority-chatbot, 2026-12-03, Regel nur Eingabe 2026-12-04)
 
 - **Anlass:** Das KI-RZ hat auf Chat1 Priority Scheduling eingeschaltet und bittet, große oder nicht-interaktive Anfragen mit `priority: 10` zu schicken; kurze Chat-Anfragen ohne Feld (Standard 0) behalten Vorrang. vLLM bearbeitet kleinere Werte zuerst.
