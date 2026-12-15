@@ -2128,6 +2128,67 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
     });
   });
 
+  describe("Reserve: Ersatz hinter dem Pool der Auswahlstufe", () => {
+    test("Rückfall: Ersatz erst aus dem Pool, dann aus der Reserve", () => {
+      const list = [
+        kat("a", 0.9),
+        kat("b", 0.8),
+        kat("c", 0.7),
+        kat("d", 0.6),
+        kat("e", 0.5),
+      ];
+      const reserve = [
+        wissen("integration", 0.45),
+        info("x", 0.4),
+        kurs("K", 0.3, "2026-11-01"),
+        info("y", 0.2),
+      ];
+      const out = selectContexts(list, {
+        topN: 4,
+        today: TODAY,
+        settings: CAP(1),
+        reserve,
+      });
+      expect(out.reason).toBe("few_courses");
+      // Wissenstext übersprungen, die 3 übrigen Reserve-Treffer ersetzen
+      expect(ids(out.selected)).toEqual(["a", "x", "K", "y"]);
+      expect(out.rerankRanks).toEqual([0, 6, 7, 8]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 3, kept: 0 });
+      expect(out.swappedIn.map((s) => s.rerankRank)).toEqual([6, 7, 8]);
+    });
+
+    test("aktive Stufe: Ersatzkurs aus dem Pool vor Infoseite aus der Reserve", () => {
+      const list = [
+        kat("k1", 0.9),
+        kat("k2", 0.85),
+        kurs("K1", 0.8, "2026-11-01"),
+        kat("k3", 0.75),
+        kurs("K2", 0.2, "2026-11-02"),
+        kat("k4", 0.1),
+      ];
+      const reserve = [info("x", 0.05), kurs("K3", 0.04, "2026-11-03")];
+      const out = selectContexts(list, {
+        topN: 4,
+        today: TODAY,
+        settings: CAP(1),
+        reserve,
+      });
+      expect(out.active).toBe(true);
+      expect(ids(out.selected)).toEqual(["k1", "K1", "K2", "x"]);
+      expect(out.rerankRanks).toEqual([0, 2, 4, 6]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+    });
+
+    test("Schalter aus: Reserve ohne jede Wirkung", () => {
+      const list = SCHWER();
+      const reserve = [info("x", 0.05), kurs("K9", 0.04, "2026-11-03")];
+      for (const settings of [undefined, STANDARD])
+        expect(
+          selectContexts(list, { topN: 4, today: TODAY, settings, reserve })
+        ).toEqual(run(list, 4, settings));
+    });
+  });
+
   describe("n = 6 (topN des Workspace)", () => {
     const c = () => [
       kat("k1", 0.9),

@@ -622,6 +622,10 @@ const NO_PERSON = () => ({ keys: [], courses: 0, applied: false });
  *   personLogit?:number, maxCategory?:number}} [opts.settings]
  * @param {string} [opts.query] - Suchanfrage, die auch der Reranker bekam
  *   (Regel 2b); fehlt sie, ist leer oder kein String: Regel 2b ruht.
+ * @param {object[]} [opts.reserve] - Regel 6: weitere Reranker-Treffer hinter
+ *   `candidates`, in Reranker-Folge; nur die Ersatzsuche für überzählige
+ *   Kategorieseiten greift darauf zu, wenn `candidates` nicht reicht.
+ *   `rerankRanks` zählt sie hinter `candidates` weiter.
  * @returns {{selected:object[], rerankRanks:number[], active:boolean,
  *   reason:string|null, changed:boolean, reordered:boolean,
  *   courseQuery:boolean, rule:string, swappedIn:object[],
@@ -645,14 +649,21 @@ const NO_PERSON = () => ({ keys: [], courses: 0, applied: false });
  *   `categoryCap` nur mit gesetzter Regel 6: {max, replaced, kept}
  *   (ersetzte und mangels Ersatz behaltene überzählige Kategorieseiten).
  */
-function selectContexts(candidates, { topN, today, settings, query } = {}) {
+function selectContexts(
+  candidates,
+  { topN, today, settings, query, reserve } = {}
+) {
   const list = Array.isArray(candidates) ? candidates : [];
+  // Regel 6: Reserve hinter dem Pool (weitere Reranker-Treffer in Folge);
+  // nur die Ersatzsuche sieht sie, ihre Indizes folgen auf die des Pools
+  const pool =
+    Array.isArray(reserve) && reserve.length > 0 ? list.concat(reserve) : list;
   const n = Number.isFinite(topN) && topN > 0 ? Math.floor(topN) : 0;
   const cfg = normalizeSettings(settings);
   const rule = ruleLabel(cfg);
   const todayDay = parseIsoDay(today);
-  const describeRow = (i, reason, c = classifyRow(list[i], todayDay)) => ({
-    row: list[i],
+  const describeRow = (i, reason, c = classifyRow(pool[i], todayDay)) => ({
+    row: pool[i],
     rerankRank: i,
     score: c.score,
     naehe: c.naehe,
@@ -663,14 +674,14 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
   // Rückfall: Kandidatenreihenfolge; Regel 6 tauscht auch hier
   const identity = (reason) => {
     const base = list.slice(0, n).map((_, i) => i);
-    const cap = capCategories(list, base, cfg.maxCategory);
+    const cap = capCategories(pool, base, cfg.maxCategory);
     const dropped = new Set(cap?.drop ?? []);
     const ranks = base
       .filter((i) => !dropped.has(i))
       .concat(cap?.add ?? [])
       .sort((a, b) => a - b);
     return {
-      selected: ranks.map((i) => list[i]),
+      selected: ranks.map((i) => pool[i]),
       rerankRanks: ranks,
       active: false,
       reason,
@@ -692,7 +703,13 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
   if (!info.some((i) => i.score !== null)) return identity("degraded");
 
   const all = list.map((_, i) => i);
-  const isScoredCourse = (i) => info[i].course && info[i].score !== null;
+  // Klassifikation auch für Ersatz aus der Reserve (Index ≥ list.length)
+  const infoOf = (i) =>
+    i < list.length ? info[i] : classifyRow(pool[i], todayDay);
+  const isScoredCourse = (i) => {
+    const c = infoOf(i);
+    return c.course && c.score !== null;
+  };
   const courses = all.filter(isScoredCourse);
   if (courses.length < 2) return identity("few_courses");
 
@@ -748,7 +765,7 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
 
   // Regel 6: überzählige Kategorieseiten (nie Kurse, also unter `others`)
   // weichen; Ersatzkurse hinter die Kursplätze der Stufenregel
-  const cap = capCategories(list, [...chosen], cfg.maxCategory);
+  const cap = capCategories(pool, [...chosen], cfg.maxCategory);
   const dropped = new Set(cap?.drop ?? []);
   const added = cap?.add ?? [];
   const finalPicks = picks.concat(added.filter(isScoredCourse));
@@ -758,14 +775,14 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
 
   // Ausgabe: Nicht-Kurs-Dokumente auf ihrem Platz der Kandidatenreihenfolge,
   // die Kursplätze in der Folge der Stufenregel.
-  const reference = all.filter((i) => finalChosen.has(i));
+  const reference = [...finalChosen].sort((a, b) => a - b);
   let nextPick = 0;
   const ordered = reference.map((i) =>
     isScoredCourse(i) ? finalPicks[nextPick++] : i
   );
   const reordered = ordered.some((i, k) => i !== reference[k]);
 
-  const describe = (i, reason) => describeRow(i, reason, info[i]);
+  const describe = (i, reason) => describeRow(i, reason, infoOf(i));
   // Ausgewechselt: Kurse nur per Stufenregel, Nicht-Kurse nur per Deckel.
   const outIdx = base.filter((i) => !chosen.has(i));
   const swappedOut = outIdx.map((i) =>
@@ -785,7 +802,7 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
   swappedIn.push(...added.map((i) => describe(i, "kategorie")));
 
   return {
-    selected: ordered.map((i) => list[i]),
+    selected: ordered.map((i) => pool[i]),
     rerankRanks: ordered,
     active: true,
     reason: null,

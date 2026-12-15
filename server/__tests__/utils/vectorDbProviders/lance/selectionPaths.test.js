@@ -90,6 +90,13 @@ const SCORES = {
   kk1: 0.9,
   ki1: 0.5,
   ki2: 0.4,
+  // Tabelle sel_kat_res: 12 Kategorieseiten füllen den Pool (topK 12)
+  ...Object.fromEntries(
+    Array.from({ length: 12 }, (_, i) => [`rc${i}`, 0.99 - i * 0.01])
+  ),
+  rk1: 0.3,
+  ri1: 0.2,
+  ri2: 0.1,
 };
 const COURSES = [
   ["k1", 88],
@@ -828,4 +835,83 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
       expect(capLines()[0]).toMatch(/0 Kategorieseiten ersetzt, 2 ohne Ersatz/);
     });
   }
+});
+
+describe("Benchmark Kategorieregel: Ersatz aus der Reserve hinter topK 12", () => {
+  // 12 Kategorieseiten vor 1 Kurs und 2 Infoseiten: im Pool der Stufe gibt
+  // es keinen Ersatz, nur in den weiteren Reranker-Treffern
+  beforeAll(async () => {
+    const { client } = await lance.connect();
+    await client.dropTable("sel_kat_res").catch(() => {});
+    const page = (id, title, i) => ({
+      id,
+      title,
+      text: `Intensivkurs Französisch ${"Seite ".repeat(i + 1)}${id}`,
+      vector: vec(i),
+    });
+    await lance.updateOrCreateCollection(
+      client,
+      [
+        ...Array.from({ length: 12 }, (_, i) =>
+          page(`rc${i}`, `vhs_bereich${i}_kategorie.html`, i)
+        ),
+        page("ri1", "vhs_kontakt.html", 12),
+        page("ri2", "vhs_anmeldung.html", 13),
+      ],
+      "sel_kat_res"
+    );
+    await lance.updateOrCreateCollection(
+      client,
+      [
+        {
+          id: "rk1",
+          title: "kurs-franzoesisch-rk1.txt",
+          text: "Intensivkurs Französisch Termin rk1",
+          vector: vec(14),
+          start_date: inDays(20),
+          end_date: inDays(20),
+          bookable: true,
+          start_minutes: 600,
+          price: 80,
+        },
+      ],
+      "sel_kat_res"
+    );
+  }, 60000);
+
+  let log;
+  beforeEach(() => {
+    settings = { course_selection: "on" };
+    log = jest.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    delete process.env.COURSE_SELECTION_MAX_CATEGORY;
+    log.mockRestore();
+  });
+
+  test("Schalter aus: topK 12, 6 Kategorieseiten wie heute (hybrid_rerank)", async () => {
+    const result = await search("sel_kat_res", "hybrid_rerank", { topN: 6 });
+    expect(ids(result)).toEqual(["rc0", "rc1", "rc2", "rc3", "rc4", "rc5"]);
+    expect(mockRerank.mock.calls.map((c) => c[2])).toEqual([{ topK: 12 }]);
+  });
+
+  test("Schalter 1: Reranker bewertet alle, Ersatz aus der Reserve (hybrid_rerank)", async () => {
+    process.env.COURSE_SELECTION_MAX_CATEGORY = "1";
+    const result = await search("sel_kat_res", "hybrid_rerank", { topN: 6 });
+    const [, docs, opts] = mockRerank.mock.calls[0];
+    expect(opts.topK).toBe(docs.length);
+    expect(docs).toHaveLength(15);
+    expect(ids(result)).toEqual(["rc0", "rc1", "rc2", "rk1", "ri1", "ri2"]);
+    const line = log.mock.calls
+      .map((c) => String(c[0]))
+      .find((m) => /Kategorieregel/.test(m));
+    expect(line).toMatch(/3 Kategorieseiten ersetzt, 2 ohne Ersatz behalten/);
+  });
+
+  test("Schalter 1 im Modus rerank: topK = alle Vektortreffer", async () => {
+    process.env.COURSE_SELECTION_MAX_CATEGORY = "1";
+    await search("sel_kat_res", "rerank", { topN: 6 });
+    const [, docs, opts] = mockRerank.mock.calls[0];
+    expect(opts.topK).toBe(Math.max(12, docs.length));
+  });
 });
