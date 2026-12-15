@@ -83,6 +83,13 @@ const SCORES = {
   kn2: 1.0,
   kn3: 1.0,
   kn4: 1.0,
+  // Tabelle sel_kat (Benchmark Kategorieregel): 1 Kurs, 3 Kategorieseiten
+  ka1: 0.99,
+  ka2: 0.98,
+  ka3: 0.97,
+  kk1: 0.9,
+  ki1: 0.5,
+  ki2: 0.4,
 };
 const COURSES = [
   ["k1", 88],
@@ -723,6 +730,102 @@ describe("Search-Trace: trace.selection (AK-8)", () => {
         { active: false, reason: "off", poolTopK: 4 },
         { active: false, reason: "no_metadata", poolTopK: 4 },
       ]);
+    });
+  }
+});
+
+describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
+  // 1 Kurs → Rückfall few_courses; heute 3 Kategorieseiten unter 4 Quellen
+  beforeAll(async () => {
+    const { client } = await lance.connect();
+    await client.dropTable("sel_kat").catch(() => {});
+    const page = (id, title, i) => ({
+      id,
+      title,
+      text: `Intensivkurs Französisch ${"Seite ".repeat(i + 1)}${id}`,
+      vector: vec(i),
+    });
+    await lance.updateOrCreateCollection(
+      client,
+      [
+        page("ka1", "vhs_sprachen_kategorie.html", 0),
+        page("ka2", "vhs_kurse_franzoesisch.html", 1),
+        page("ka3", "kursprogramm_sprachen.html", 2),
+        page("ki1", "vhs_kontakt.html", 3),
+        page("ki2", "vhs_anmeldung.html", 4),
+      ],
+      "sel_kat"
+    );
+    await lance.updateOrCreateCollection(
+      client,
+      [
+        {
+          id: "kk1",
+          title: "kurs-franzoesisch-kk1.txt",
+          text: "Intensivkurs Französisch Termin kk1",
+          vector: vec(5),
+          start_date: inDays(20),
+          end_date: inDays(20),
+          bookable: true,
+          start_minutes: 600,
+          price: 80,
+        },
+      ],
+      "sel_kat"
+    );
+  }, 60000);
+
+  let log;
+  let traces;
+  beforeEach(() => {
+    settings = { course_selection: "on", search_trace: "on" };
+    traces = [];
+    jest
+      .spyOn(SearchTrace, "writeTrace")
+      .mockImplementation((t) => traces.push(JSON.parse(JSON.stringify(t))));
+    log = jest.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    delete process.env.COURSE_SELECTION_MAX_CATEGORY;
+    SearchTrace.writeTrace.mockRestore();
+    log.mockRestore();
+  });
+  const capLines = () =>
+    log.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => /Kategorieregel/.test(m));
+
+  for (const mode of MODES) {
+    test(`Schalter aus: 3 Kategorieseiten wie heute, keine Logzeile (${mode})`, async () => {
+      const result = await search("sel_kat", mode);
+      expect(ids(result)).toEqual(["ka1", "ka2", "ka3", "kk1"]);
+      expect(capLines()).toEqual([]);
+      expect(traces[0].selection.reason).toBe("few_courses");
+      expect(traces[0].selection).not.toHaveProperty("categoryCap");
+    });
+
+    test(`Schalter 1: Ersatz, Logzeile mit Anzahl, Suchspur (${mode})`, async () => {
+      process.env.COURSE_SELECTION_MAX_CATEGORY = "1";
+      const result = await search("sel_kat", mode);
+      expect(ids(result)).toEqual(["ka1", "kk1", "ki1", "ki2"]);
+      expect(capLines()).toHaveLength(1);
+      expect(capLines()[0]).toMatch(
+        /sel_kat: Kategorieregel \(höchstens 1\): 2 Kategorieseiten ersetzt, 0 ohne Ersatz behalten/
+      );
+      const sel = traces[0].selection;
+      expect(sel.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+      expect(sel.rule).toMatch(/-kategorie1$/);
+      expect(sel.swappedOut.map((s) => [s.id, s.reason])).toEqual([
+        ["ka2", "kategorie"],
+        ["ka3", "kategorie"],
+      ]);
+    });
+
+    test(`Schalter 1, topN 6: kein Ersatz übrig, Anzahl bleibt (${mode})`, async () => {
+      process.env.COURSE_SELECTION_MAX_CATEGORY = "1";
+      const result = await search("sel_kat", mode, { topN: 6 });
+      expect(ids(result)).toEqual(["ka1", "ka2", "ka3", "kk1", "ki1", "ki2"]);
+      expect(capLines()[0]).toMatch(/0 Kategorieseiten ersetzt, 2 ohne Ersatz/);
     });
   }
 });

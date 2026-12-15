@@ -397,6 +397,7 @@ class LanceDb extends VectorDatabase {
             // dieselbe Anfrage wie der Reranker (Kursleitung, Regel 2b, D2)
             query,
           });
+          this.logCategoryCap(namespace, selectionResult);
           chosen = selectionResult.selected;
         } else {
           chosen = rerankResults.filter(passes);
@@ -1052,6 +1053,7 @@ class LanceDb extends VectorDatabase {
           query,
         })
       : null;
+    this.logCategoryCap(namespace, selectionResult);
     const finalItems = selectionResult ? selectionResult.selected : ordered;
 
     for (const item of finalItems) {
@@ -1521,6 +1523,21 @@ class LanceDb extends VectorDatabase {
     }
     courseMetadataCache.set(namespace, { value, at: Date.now() });
     return value;
+  }
+
+  /**
+   * Experiment „Benchmark Kategorieregel“ (Regel 6 in contextSelection.js):
+   * eine Zeile je Suche, in der die Regel überzählige Kategorieseiten fand.
+   * Nur Zahlen und Workspace, keine Inhalte.
+   * @param {string} namespace
+   * @param {object|null} selectionResult - Ergebnis von selectContexts
+   */
+  logCategoryCap(namespace, selectionResult) {
+    const cap = selectionResult?.categoryCap;
+    if (!cap || cap.replaced + cap.kept === 0) return;
+    this.logger(
+      `Auswahlstufe: ${namespace}: Kategorieregel (höchstens ${cap.max}): ${cap.replaced} Kategorieseiten ersetzt, ${cap.kept} ohne Ersatz behalten`
+    );
   }
 
   /**

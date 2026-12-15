@@ -197,3 +197,25 @@ describe("Stellgrößen INFO_SLOTS und INFO_SLOTS_MIN_SCORE (AK-6)", () => {
     });
   });
 });
+
+describe("Namensregel gemeinsam mit der Auswahlstufe (Benchmark Kategorieregel)", () => {
+  const {
+    isOverviewPage,
+    isKnowledgeText,
+  } = require("../../../../utils/vectorDbProviders/lance/contextSelection");
+
+  test("isInfoPage nutzt dieselbe Erkennung wie die Kategorieregel", () => {
+    for (const title of [
+      "programm_sprachen_kategorie.html",
+      "vhs_kurse_yoga.html",
+      "lehrkraefte.html",
+      "kurssuche_liste.html",
+    ]) {
+      expect(isOverviewPage({ title })).toBe(true);
+      expect(isInfoPage(page("a", 0.5, title))).toBe(false);
+    }
+    expect(isKnowledgeText({ title: "bamf_text.txt" })).toBe(true);
+    expect(isOverviewPage({ title: "vhs_kontakt.html" })).toBe(false);
+    expect(isOverviewPage(null)).toBe(false);
+  });
+});
