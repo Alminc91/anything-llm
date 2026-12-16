@@ -4,6 +4,18 @@ Alle wichtigen Änderungen am AnythingLLM Server werden hier dokumentiert.
 
 ## [Unreleased]
 
+### Kategorieregel: höchstens 1 Kategorieseite unter den Quellen (KIE-619, 2026-12-16)
+
+- **Anlass:** Kursübersichten belegten oft mehrere Quellenplätze. Der Übersichts-Deckel der Auswahlstufe greift erst ab 3 Kursen mit Score ≥ 0,3; am 14.12.2026 hatten von 643 Fragen 172 trotzdem mindestens 2 Kategorieseiten unter 4 Quellen.
+- **Regel:** Nach der Auswahlstufe bleibt höchstens 1 Kategorieseite (Namensregel der Infoplätze). Überzählige weichen den nächstbesten Kursen oder Infoseiten in Reranker-Folge, auch hinter dem Pool von 12. Ersatz ist nie eine andere Kategorieseite und nie ein eigener Wissenstext (`bamf_…`, `wissensmodul`); Ähnlichkeitsschwelle und Filter gelten wie für jeden Treffer. Fehlt Ersatz, bleibt die Kategorieseite. Die Zahl der Dokumente ändert sich nie.
+- **Messung (15.12.2026, 643 Fragen, blind bewertet):** Regel zusammen mit 6 statt 4 Quellen: richtig 59 → 63 %, falsch 8 → 6 %. Die 6 Quellen sind die Workspace-Einstellung `topN` und gehören nicht zu dieser Änderung.
+- **Kosten:** kein weiterer Aufruf. Der Reranker bewertet dieselben Kandidaten wie vorher und gibt sie jetzt alle zurück.
+- **Infoplätze (KIE-606):** aufgefüllt wird weiter auf 2 Infoseiten, gezählt nach der Kategorieregel.
+- **Aktiv** nur mit eingeschalteter Auswahlstufe (Setting `course_selection`, Tabelle mit Kursdaten) in den Modi `rerank` und `hybrid_rerank`.
+- Env `COURSE_SELECTION_MAX_CATEGORY` (Standard `1`, ganze Zahl ab 0; `0` = aus, Auswahl, Reranker-Aufruf und Suchspur wie vorher, Rückweg ohne Neubau); ungültige Werte → Standard mit einmaligem Hinweis `[Auswahlstufe]`. Search-Trace: neu `selection.categoryCap`, Tauschgrund `kategorie`, `rule` endet auf `-kategorie1`; je Suche mit überzähligen Kategorieseiten eine Log-Zeile nur mit Zahlen. Beschreibung in `server/HYBRID_SEARCH_RERANKER.md`, Abschnitt 3f, Punkt 6.
+- Keine Schemaänderung, keine Migration, kein neuer Endpunkt.
+- Tests: `contextSelection.test.js` (Regel, Stellgröße, Zufallspools), `selectionPaths.test.js` (beide Reranker-Modi mit echter LanceDB-Tabelle, mit `0` Snapshots aus dem Stand davor), `infoSlotsSearch.test.js` (Zählung der Infoplätze).
+
 ### Infoplätze: bis zu 2 echte Infoseiten zur Originalfrage (KIE-606, 2026-12-14)
 
 - **Anlass:** „Öffnungszeiten“ nach einer Yoga-Frage sucht der Server als „Öffnungszeiten für Yoga-Kurse“, die Kontaktseite kam nicht an (Bludenz); bei Mainz fehlte so die AGB-Seite, und das Modell erfand Rücktrittsfristen.
