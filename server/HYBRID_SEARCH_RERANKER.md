@@ -187,8 +187,11 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
 (Stufenregel, Spezifikation `issues/kursauswahl-relevanz-datum.md`, beschlossen am 16.11.2026).
 `topN` bleibt die Obergrenze, die Anzahl der Dokumente bleibt wie ohne Stufe.
 
-1. **Pool:** Der Reranker wird mit `topK = max(topN, 12)` aufgerufen (er bewertet ohnehin alle
-   Kandidaten). Kursdokument = Zeile mit gültigem `start_date` (KIE-480-Spalte).
+1. **Pool:** Die Stufe wählt aus den ersten `max(topN, 12)` Treffern des Rerankers. Der Reranker
+   gibt mit der Kategorieregel (Punkt 6, Standard) alle Kandidaten zurück (er bewertet ohnehin
+   alle); die Treffer hinter dem Pool sind nur Reserve für den Ersatz von Kategorieseiten. Ohne
+   die Regel wird er mit `topK = max(topN, 12)` aufgerufen (Ausnahme im gemeinsamen Lauf der
+   Infoplätze, Abschnitt 3h). Kursdokument = Zeile mit gültigem `start_date` (KIE-480-Spalte).
 2. **Zustände und zeitliche Priorität:** „Heute“ = Datum in `Europe/Berlin`.
 
    | Rang | Zustand | Bedingung | Nähe |
@@ -226,7 +229,8 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
    - **Boden:** Liegt der Führende unter 0,3, bekommt er den Platz (reine Score-Folge). Bei
      schwachen Trefferlisten zieht das Datum damit nichts nach vorn (Messung 08.10.2026: Eine
      Datumsordnung ohne Boden machte aus „Erste Hilfe“ den Kurs „Englisch 1“ mit Score 0,01).
-     Ein Kurs unter dem Boden kommt nie von außerhalb der heutigen Top-N in die Auswahl.
+     Ein Kurs unter dem Boden kommt nie von außerhalb der heutigen Top-N in die Auswahl
+     (Ausnahme: als Ersatz für eine Kategorieseite, Punkt 6).
    - **Beispiel vhs-mainz (16.11.2026):** Sechs Termine „Yoga für den Rücken“ mit Score 0,99942
      bis 0,99955, zwei laufend seit 27.10.2026, zwei ab 26.01.2027, zwei ab 06.04.2027. Ausgabe:
      Januar, Januar, April, April, gleich wie der Reranker den Gleichstand ordnet. „Rücken- und
@@ -269,6 +273,32 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
    zählt mit) höchstens 1 Nicht-Kurs-Dokument (das bestbewertete). Ersetzt wird nur durch Kurse
    der heutigen Top-N oder mit `score ≥ 0,3`, in der Folge der Stufenregel; reichen die nicht,
    bleiben Übersichten drin (nie weniger Dokumente als heute).
+6. **Kategorieregel (KIE-619, `issues/KIE-619-kategorieregel.md`):** Nach den Punkten 1 bis 5
+   steht höchstens 1 Kategorieseite unter den gewählten Dokumenten, auch wenn die Stufe sonst
+   nichts ändert (weniger als 2 Kurse, keine Reranker-Scores). Kategorieseite = kein Kurs, Titel
+   nach der Namensregel `COURSE_OVERVIEW_TITLE` (Kursübersichten und Kurssuche-Seiten). Gezählt
+   werden Abschnitte: Zwei Abschnitte derselben Übersicht sind zwei Kategorieseiten.
+   - **Lehrkräfte-Seiten** (Titel mit `lehrkraefte`, `dozent` oder `kursleit`, Namensregel
+     `TEACHER_TITLE`) zählen nicht als Kategorieseite und bleiben stehen (D3), weil Profile
+     verschiedener Personen einander nicht ersetzen. Im Volltest kam keine vor. Das gilt auch für
+     Profile unter Adressen wie `…_programm_kw_dozenten_…`. Nur mit `kategorie` im Titel ist eine
+     solche Seite eine Kursübersicht, etwa Fortbildungen für Kursleitende (D4).
+   - Die rangniedrigsten überzähligen weichen den nächstbesten Kursen oder Infoseiten in
+     Reranker-Folge, zuerst aus dem Pool, dann aus der Reserve dahinter. Ein Mindestscore gilt
+     für den Ersatz nicht. Ähnlichkeitsschwelle, Metadatenfilter, angeheftete Dokumente und
+     ausgeschlossene Kurse wirken auf ihn wie auf jeden anderen Treffer. Nie Ersatz sind andere
+     Kategorieseiten, Lehrkräfte-Seiten und eigene Wissenstexte (`bamf_…`, `wissensmodul`).
+   - Fehlt Ersatz, bleibt die Kategorieseite: nie weniger und nie mehr Dokumente als ohne Regel.
+   - Ersatzkurse stehen hinter den Kursplätzen der Stufenregel, Ersatz-Infoseiten auf ihrem Platz
+     der Reranker-Folge.
+   - **Grenze:** Die Regel gilt je Suche. Findet die Suche weniger als `topN` Treffer, füllt der
+     Chat aus früheren Quellen auf (`fillSourceWindow`), ohne die Regel zu kennen; im Kontext
+     können dann trotzdem mehrere Kategorieseiten stehen.
+   - **Anlass:** Punkt 5 greift erst ab 3 Kursen über dem Boden. Am 14.12.2026 hatten von 643 Fragen
+     172 trotzdem mindestens 2 Kategorieseiten unter 4 Quellen.
+   - **Messung (15.12.2026, dieselben 643 Fragen, blind bewertet):** Regel zusammen mit 6 statt 4
+     Quellen (Workspace-Einstellung `topN`): richtig 59 → 63 %, falsch 8 → 6 %, Antworten mit
+     mindestens 2 Kategorieseiten 215 → 31. Die Regel allein mit 4 Quellen ist nicht gemessen.
 
 | Steuerung | Wert |
 |---|---|
@@ -277,13 +307,16 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
 | Env `COURSE_SELECTION_TIE_LOGIT` | Log-Odds-Spanne „gleich relevant“ (D10), Standard `1.0`, endliche Zahl größer 0 mit Dezimalpunkt; `100` schaltet die Bedingung praktisch ab (Rückweg ohne Neubau, Stand vor 8.2-rc11); ungültige Werte (`0`, negativ, Text) → Standard, einmal ein Hinweis `[Auswahlstufe]` im Log; leer gilt als nicht gesetzt |
 | Env `COURSE_SELECTION_FLOOR` | Boden, Standard `0.3`, 0 bis 1; ungültige Werte → Standard, einmal ein Hinweis im Log |
 | Env `COURSE_SELECTION_PERSON_LOGIT` | Log-Odds-Spanne unter den Kursen einer in der Anfrage genannten Kursleitung (8.2.1), Standard `1.5`, endliche Zahl ab 0 mit Dezimalpunkt; `0` schaltet die Regel ganz ab (keine Erkennung, Ergebnis wie 8.2, Rückweg ohne Neubau); wirksam ist der größere Wert aus ihr und `COURSE_SELECTION_TIE_LOGIT` (D1); ungültige Werte (negativ, Text) → Standard, einmal ein Hinweis `[Auswahlstufe]` im Log; leer gilt als nicht gesetzt |
+| Env `COURSE_SELECTION_MAX_CATEGORY` | Höchstzahl Kategorieseiten unter den gewählten Dokumenten (Punkt 6, KIE-619), Standard `1`, ganze Zahl ab 0; `0` schaltet die Regel ab (Auswahl, Reranker-Aufruf und Suchspur wie vor der Regel, Rückweg ohne Neubau); ungültige Werte → Standard, einmal ein Hinweis `[Auswahlstufe]` im Log; leer gilt als nicht gesetzt |
 | Env `COURSE_SELECTION_KEEP` / `_BAND` | seit der Stufenregel ohne Wirkung; ist eine davon gesetzt, steht einmal ein Hinweis im Log |
 
 **Unverändert (byte-gleich zum Stand ohne Stufe):** Schalter aus oder Tabelle ohne
 Kursspalten; nur dann ruft der Pfad den Reranker wie bisher mit `topK = topN` auf. Bei
-aktivem Schalter und Kursspalten wird der Reranker **immer** mit `topK = max(topN, 12)`
-aufgerufen; bei Reranker ohne Scores (Degradation) oder < 2 Kursen unter den Kandidaten
-bleibt das Ergebnis trotzdem byte-gleich,
+aktivem Schalter und Kursspalten gibt der Reranker mehr zurück (Punkt 1; ohne Kategorieregel
+`topK = max(topN, 12)`, im gemeinsamen Lauf der Infoplätze `topK = 50`, Abschnitt 3h). Die Stufe
+sieht immer nur die ersten `max(topN, 12)` als Pool, und diese Zahl steht als `poolTopK` in der
+Suchspur. Bei Reranker ohne Scores (Degradation) oder < 2 Kursen unter den Kandidaten
+bleibt das Ergebnis bis auf ersetzte Kategorieseiten (Punkt 6) byte-gleich,
 weil die Stufe dann genau die ersten `topN` Kandidaten (`ordered.slice(0, topN)`) liefert.
 Belegt durch Snapshot-Tests, die gegen den Stand vor der Stufe aufgenommen wurden
 (`__tests__/utils/vectorDbProviders/lance/selectionPaths.test.js`).
@@ -294,15 +327,26 @@ Kandidaten und liefert so viele, wie unter den ersten `topN` zulässig waren.
 **Search-Trace:** Block `selection` mit `active`, `reason` (`off`, `no_metadata`, `degraded`,
 `few_courses`, …), `courseQuery`, `changed` (andere Menge als die Score-Top-N), `reordered`
 (andere Reihenfolge als die Reranker-Reihenfolge der gewählten Menge), `rule` (z. B.
-`stufe-span0.02-logit1-floor0.3-deckel1-person1.5`), `poolTopK` und `swappedIn`/`swappedOut` je Dokument (id,
+`stufe-span0.02-logit1-floor0.3-deckel1-person1.5-kategorie1`, ohne Kategorieregel ohne das
+letzte Glied), `poolTopK` und `swappedIn`/`swappedOut` je Dokument (id,
 title, rerankRank, score, naehe, state = `zukuenftig`/`laufend`/`warteliste`/`kein-kurs`, kind,
-reason = `datum` (Kurs gegen einen gleich relevanten mit zeitlichem Vorrang getauscht) oder
-`deckel` (Übersicht durch Kurs ersetzt)). Je Grund stehen gleich viele Dokumente in `swappedIn`
-wie in `swappedOut`; `swappedIn` steht in Ausgabereihenfolge.
+reason = `datum` (Kurs gegen einen gleich relevanten mit zeitlichem Vorrang getauscht),
+`deckel` (Übersicht durch Kurs ersetzt) oder `kategorie` (Kategorieregel, als eigener Schritt
+danach angehängt)). Je Grund stehen gleich viele Dokumente in `swappedIn`
+wie in `swappedOut`. Zuerst stehen `datum` und `deckel` (`swappedIn` in Ausgabereihenfolge,
+`swappedOut` in Reranker-Folge), danach `kategorie`, beide in Reranker-Folge. Holt die
+Kategorieregel ein Dokument zurück, das die Stufe ausgewechselt hatte, steht es in beiden Listen
+und wird ausgeliefert; was ausgeliefert wurde, zeigt `final.docs`.
 `person` (8.2.1) zeigt die Kursleitungs-Regel nur mit Zahlen und Wahrheitswerten: `matched`
 (Nachname einer Kursleitung mit mindestens 2 Kursen erkannt), `courses` (Kurse mit diesem
 Schlüssel), `applied` (ein Führender trug ihn). Der Nachname steht nie in der Spur, weil er aus
 der Anfrage stammt, die bei Stufe `on` nur als Hash erscheint.
+`categoryCap` zeigt die Kategorieregel: `max` (Grenze), `replaced` (ersetzte) und `kept` (mangels
+Ersatz behaltene überzählige Kategorieseiten), je Abschnitt gezählt; das Feld fehlt, wenn die Regel aus ist. Ein Ersatz
+aus der Reserve hat einen `rerankRank` ab `poolTopK` (im Modus `rerank` ab der Zahl der zulässigen
+Pool-Treffer). Im Log steht je Suche mit überzähligen Kategorieseiten eine Zeile
+`Auswahlstufe: <Workspace>: Kategorieregel (höchstens 1): … ersetzt, … ohne Ersatz behalten`,
+nur mit Zahlen.
 `rerank.returned` zählt im Modus `hybrid_rerank` den Pool, `final.count` die ausgelieferten Dokumente.
 `final.docs[].rerankRank` ist der Rang in der Reranker-Folge vor der Stufe (0-basiert; im Modus
 `rerank` unter den Kandidaten nach Ähnlichkeitsschwelle und Pin-Filter; ohne Stufe gleich
@@ -404,26 +448,38 @@ am 14.12.2026 (243 Fragen mit bekannter Zielseite): Zielseite unter den Quellen 
    Zusatz), nur mit dem Parameter `infoQuery`, den allein `utils/chats/embed.js` übergibt.
    Workspace-Chat, API, OpenAI-kompatibler Chat, Vektorsuche-API und Agenten bleiben wie vorher.
 2. **Echte Infoseite:** kein Kurs (kein gültiges `start_date`, keine Zeile `Kursnummer:`), der
-   Titel gehört nicht zu Übersichten, Kurssuche- oder Lehrkräfte-Seiten (Namensregel
-   `OVERVIEW_TITLE`) und nicht zu eigenen Wissenstexten (Titel beginnt mit `bamf_` oder enthält
+   Titel gehört nicht zu Übersichten, Kurssuche- oder Lehrkräfte-Seiten (Namensregeln
+   `COURSE_OVERVIEW_TITLE` und `TEACHER_TITLE`) und nicht zu eigenen Wissenstexten (Titel beginnt mit `bamf_` oder enthält
    `wissensmodul`). Wissenstexte zählen in der Auswahl nicht mit und kommen nie auf einen
    Infoplatz; in der normalen Auswahl bleiben sie wie vorher.
 3. **Zusatz:** aus den bis zu 50 Kandidaten zur Originalfrage in Reranker-Folge die ersten
    fehlenden echten Infoseiten mit Reranker-Score ≥ 0,02, deren Abschnitt (gleiche id) noch nicht
-   gewählt ist. Gezählt wird im Endergebnis der Suche, also nach Auswahlstufe und
-   Kursnummernsuche. Angeheftete Dokumente und veraltete Kurse bleiben draußen.
+   gewählt ist. Gezählt wird im Endergebnis der Suche, also nach Auswahlstufe (mit
+   Kategorieregel, 3f Punkt 6) und Kursnummernsuche: Eine Infoseite, die eine Kategorieseite
+   ersetzt hat, zählt mit, auch mit einem Score unter 0,02; sie kann so einen besser bewerteten
+   Zusatz zur Originalfrage verdrängen. Angeheftete Dokumente und veraltete Kurse bleiben draußen.
 4. **Suche:** Ist die Suchfrage die Originalfrage und kein Metadatenfilter aktiv, reicht der Pool
-   des normalen Laufs: Der Reranker gibt dann bis zu 50 Kandidaten zurück, die Auswahlstufe sieht
-   weiter nur die ersten `max(topN, 12)`. Sonst läuft dieselbe Suchfunktion ein zweites Mal
+   des normalen Laufs: Der Reranker gibt dann bis zu 50 Kandidaten zurück (mit Kategorieregel
+   alle), die Auswahlstufe sieht weiter nur die ersten `max(topN, 12)` als Pool. Sonst läuft dieselbe Suchfunktion ein zweites Mal
    parallel, mit der Originalfrage und ohne Metadatenfilter (höchstens eine Einbettung und ein
-   Reranker-Aufruf mehr, kein LLM-Aufruf). Der Pool ist nie größer als `reranker_retrieval_topk`;
-   gemessen ist die Regel mit 50.
+   Reranker-Aufruf mehr, kein LLM-Aufruf). **Poolgröße:** Im gemeinsamen Lauf gehen höchstens
+   `max(topN, reranker_retrieval_topk)` Kandidaten an den Reranker. Die eigene Suche nimmt immer
+   mindestens 50 als Budget, auch wenn `reranker_retrieval_topk` kleiner ist. Gemessen ist die
+   Regel mit `reranker_retrieval_topk = 50`.
 5. **Fehler:** Wirft die eigene Suche, dauert sie länger als 3 s oder kommen keine
    Reranker-Scores, bleibt die Antwort wie ohne Zusatz. Im Log steht eine Zeile
    `infoSlots: <Workspace>: ohne Zusatzquellen (error|timeout|degraded)` ohne Fragetext.
 6. **Speichern:** Der Zusatz steht am Ende der gespeicherten `sources` mit `infoSlot: true`. Der
    Rückgriff späterer Antworten (`fillSourceWindow`) überspringt diese Quellen. Kurskarten und
    `courseSources` entstehen nie aus einem Infoplatz.
+
+**Folgen für andere Regeln:** Im Chat-Modus `query` zählt der Zusatz als Kontext: Findet nur die
+Zusatzsuche etwas, antwortet das Modell daraus, statt dass der feste Abweisungstext kommt. Mit
+Zusatz ist die Anfrage an das Modell im Median etwa 4.200 und höchstens etwa 8.700 Zeichen länger;
+das zählt bei der Grenze von 50.000 Zeichen mit, ab der eine Anfrage die niedrigere Priorität
+bekommt (`GENERIC_OPEN_AI_LARGE_REQUEST_PRIORITY`). Der Link-Prüfer späterer Antworten kennt auch
+die Adressen aus gespeicherten Infoplätzen. Das ist gewollt: Das Modell hatte diese Texte im
+Kontext, ein Link daraus darf stehen bleiben.
 
 Aktiv nur im Modus `hybrid_rerank` und nur, wenn die Auswahlstufe an ist (`course_selection` und
 Tabelle mit Kursspalten).

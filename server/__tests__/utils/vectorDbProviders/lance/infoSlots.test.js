@@ -197,3 +197,68 @@ describe("Stellgrößen INFO_SLOTS und INFO_SLOTS_MIN_SCORE (AK-6)", () => {
     });
   });
 });
+
+describe("Namensregeln aus der Auswahlstufe (KIE-619)", () => {
+  const {
+    isOverviewPage,
+    isKnowledgeText,
+  } = require("../../../../utils/vectorDbProviders/lance/contextSelection");
+
+  test("isOverviewPage wie vor der Trennung der Lehrkräfte-Seiten (D3)", () => {
+    // Muster bis dahin, wörtlich aus 3524702e6 (infoSlots.js)
+    const BEFORE =
+      /kategorie|_kurse_|_kurse\.|_programm_|kursuebersicht|lehrkraefte|dozent|kursleit|kurssuche(_liste)?\.html|kurssuche_suche|_programm\.html|kursprogramm_/i;
+    const overview = [
+      "vhs_sprachen_Kategorie_12.html",
+      "vhs_kurse_yoga.html",
+      "vhs_kurse.html",
+      "vhs_programm_sprachen.html",
+      "vhs_programm.html",
+      "kursprogramm_sprachen.html",
+      "intern-kursuebersicht.txt",
+      "kurssuche.html",
+      "kurssuche_liste.html",
+      "kurssuche_suche_yoga.html",
+      "lehrkraefte.html",
+      "vhs_Dozentin_beispiel.html",
+      "vhs_kursleitung_beispiel.html",
+      "vhs_programm_dozenten_kategorie.html",
+      "vhs_programm_kw_dozenten_beispiel-anna_26_.html",
+    ];
+    const other = [
+      "vhs_kontakt.html",
+      "vhs_agb.html",
+      "kurs-yoga.txt",
+      "programm.html",
+      "kurssuche_kontakt.html",
+      "bamf_text.txt",
+      "lehrer.html",
+      "",
+    ];
+    for (const [titles, expected] of [
+      [overview, true],
+      [other, false],
+    ])
+      for (const title of titles)
+        expect([title, isOverviewPage({ title }), BEFORE.test(title)]).toEqual([
+          title,
+          expected,
+          expected,
+        ]);
+  });
+
+  test("isInfoPage schließt Übersichten, Lehrkräfte-Seiten und Wissenstexte aus", () => {
+    for (const title of [
+      "programm_sprachen_kategorie.html",
+      "vhs_kurse_yoga.html",
+      "lehrkraefte.html",
+      "kurssuche_liste.html",
+    ]) {
+      expect(isOverviewPage({ title })).toBe(true);
+      expect(isInfoPage(page("a", 0.5, title))).toBe(false);
+    }
+    expect(isKnowledgeText({ title: "bamf_text.txt" })).toBe(true);
+    expect(isOverviewPage({ title: "vhs_kontakt.html" })).toBe(false);
+    expect(isOverviewPage(null)).toBe(false);
+  });
+});

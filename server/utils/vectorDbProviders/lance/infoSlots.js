@@ -10,21 +10,20 @@
  * lance/index.js: `score` ist der Score des Rerankers und fehlt, wenn dieser
  * keinen geliefert hat.
  */
-const { parseIsoDay } = require("./contextSelection");
+const {
+  parseIsoDay,
+  isOverviewPage,
+  isKnowledgeText,
+} = require("./contextSelection");
 
 /** Größe des Pools, aus dem der Zusatz kommt (so gemessen). */
 const INFO_POOL = 50;
 /** Zeitgrenze der eigenen Suche, gerechnet ab ihrem Start. */
 const INFO_SEARCH_TIMEOUT_MS = 3000;
 
-/** Titel von Kursübersichten, Kurssuche- und Lehrkräfte-Seiten. */
-const OVERVIEW_TITLE =
-  /kategorie|_kurse_|_kurse\.|_programm_|kursuebersicht|lehrkraefte|dozent|kursleit|kurssuche(_liste)?\.html|kurssuche_suche|_programm\.html|kursprogramm_/i;
-/**
- * Eigene Wissenstexte (BAMF, Wissensmodule): allgemein formuliert und deshalb
- * auch bei fremden Fragen hoch bewertet, auf Zusatzplätzen irreführend.
- */
-const KNOWLEDGE_TITLE = /^bamf_|wissensmodul/i;
+// Namensregeln für Übersichten, Lehrkräfte-Seiten und eigene Wissenstexte:
+// contextSelection.js (isOverviewPage, isKnowledgeText), gemeinsam mit dem
+// Ersatz der Kategorieregel.
 const COURSE_NUMBER_LINE = /^Kursnummer:/m;
 
 /**
@@ -33,12 +32,11 @@ const COURSE_NUMBER_LINE = /^Kursnummer:/m;
  * @returns {boolean}
  */
 function isInfoPage(row) {
-  const title = String(row?.title ?? "");
   return (
     parseIsoDay(row?.start_date) === null &&
     !COURSE_NUMBER_LINE.test(String(row?.text ?? "")) &&
-    !OVERVIEW_TITLE.test(title) &&
-    !KNOWLEDGE_TITLE.test(title)
+    !isOverviewPage(row) &&
+    !isKnowledgeText(row)
   );
 }
 

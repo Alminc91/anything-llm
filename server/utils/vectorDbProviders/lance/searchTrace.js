@@ -72,10 +72,13 @@ function captureRows(rows = [], scoreKey, scoreFn, cap = CAPTURE_TOP_N) {
  * in der Anfrage) nur als Zahlen und Wahrheitswerte: `matched` (Schlüssel
  * erkannt), `courses` (Kurse mit Schlüssel), `applied` (ein Führender trug
  * ihn); nie der Nachname, denn er stammt aus der Anfrage, die bei Stufe
- * "on" nur als Hash in der Spur steht (NAK-3).
+ * "on" nur als Hash in der Spur steht (NAK-3). `categoryCap`
+ * (Kategorieregel, fehlt mit COURSE_SELECTION_MAX_CATEGORY=0): Grenze,
+ * ersetzte und mangels Ersatz behaltene Kategorieseiten.
  * @param {object|null} selection - Ergebnis von resolveCourseSelection
  * @param {object|null} result - Ergebnis von selectContexts (null = nicht gelaufen)
- * @param {number} poolTopK - topK, mit dem der Reranker aufgerufen wurde
+ * @param {number} poolTopK - Größe des Pools, den die Auswahlstufe sieht; im
+ *   gemeinsamen Lauf der Infoplätze gibt der Reranker mehr zurück (topK 50)
  * @returns {object}
  */
 function selectionBlock(selection, result, poolTopK) {
@@ -114,6 +117,15 @@ function selectionBlock(selection, result, poolTopK) {
           : 0,
         applied: result.person?.applied === true,
       },
+      ...(result.categoryCap
+        ? {
+            categoryCap: {
+              max: result.categoryCap.max,
+              replaced: result.categoryCap.replaced,
+              kept: result.categoryCap.kept,
+            },
+          }
+        : {}),
     };
   } catch {
     return { active: false, reason: "trace_error", poolTopK };

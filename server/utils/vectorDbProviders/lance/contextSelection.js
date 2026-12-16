@@ -39,7 +39,8 @@
  *    gewählten Kurs, dessen Score mehr als SPANNE oder dessen Log-Odds mehr
  *    als LOGIT_SPANNE höher sind.
  *    Wählbar sind die Kurse der heutigen Top-N und Kurse mit
- *    `score ≥ BODEN`; ein Kurs unter dem Boden kommt nie von außerhalb dazu.
+ *    `score ≥ BODEN`; ein Kurs unter dem Boden kommt nie von außerhalb dazu
+ *    (Ausnahme: Ersatz nach Regel 6).
  * 2b. Kursleitung (Variante „Person“, 8.2.1, Spezifikation
  *    issues/kursauswahl-kursleitung.md): Nennt die Suchanfrage den
  *    Nachnamen einer Kursleitung, die mindestens 2 Kurse im Pool hat, und
@@ -64,7 +65,19 @@
  *    hinter gleich relevante künftige buchbare Kurse; bekannte Abweichung,
  *    der Prompt bleibt unverändert (HC4, K-L5).
  * 5. Ohne Reranker-Scores, mit < 2 Kursen oder ohne gültiges Datum:
- *    Ausgabe = `candidates.slice(0, topN)`.
+ *    Ausgabe = `candidates.slice(0, topN)`, danach Regel 6.
+ * 6. Kategorieregel (KIE-619, Spezifikation issues/KIE-619-kategorieregel.md,
+ *    Env COURSE_SELECTION_MAX_CATEGORY, Standard 1, 0 = aus): Nach den
+ *    Regeln 1 bis 5, in jedem Zweig, stehen unter den gewählten Dokumenten
+ *    höchstens so viele Kategorieseiten (Kursübersichten und Kurssuche nach
+ *    dem Titel, COURSE_OVERVIEW_TITLE), gezählt je Abschnitt. Lehrkräfte-
+ *    Seiten ohne „kategorie“ im Titel zählen nicht (D3, D4): Profile
+ *    verschiedener Personen ersetzen sich nicht. Die rangniedrigsten überzähligen weichen den nächstbesten Kursen
+ *    oder Infoseiten der Kandidatenreihenfolge (ohne Boden; Lehrkräfte-Seiten
+ *    und eigene Wissenstexte nicht), auch hinter dem Pool der Stufe
+ *    (`reserve`). Fehlt Ersatz, bleiben sie: nie weniger Dokumente.
+ *    Ersatzkurse stehen hinter den Kursplätzen der Stufenregel, Ersatz-
+ *    Infoseiten auf ihrem Platz der Kandidatenreihenfolge.
  *
  * Kandidaten werden nie verändert; die Ausgabe enthält dieselben Objekt-
  * Referenzen wie die Eingabe.
@@ -96,6 +109,32 @@ const SELECTION_FLOOR = 0.3;
 const INFO_SLOTS = 2;
 /** Mindestscore einer zusätzlichen Infoseite (Env INFO_SLOTS_MIN_SCORE). */
 const INFO_SLOTS_MIN_SCORE = 0.02;
+/**
+ * Höchstzahl Kategorieseiten unter den gewählten Dokumenten (Regel 6, Env
+ * COURSE_SELECTION_MAX_CATEGORY, 0 = aus, keine Grenze).
+ */
+const SELECTION_MAX_CATEGORY = 1;
+/**
+ * Titel von Kursübersichten und Kurssuche-Seiten: die Kategorieseiten der
+ * Regel 6. Zusammen mit TEACHER_TITLE auch für die Infoplätze (infoSlots.js);
+ * hier statt dort, weil infoSlots.js dieses Modul lädt.
+ */
+const COURSE_OVERVIEW_TITLE =
+  /kategorie|_kurse_|_kurse\.|_programm_|kursuebersicht|kurssuche(_liste)?\.html|kurssuche_suche|_programm\.html|kursprogramm_/i;
+/**
+ * Titel von Lehrkräfte-Seiten (Listen und Profile): nie Zusatz und nie Ersatz,
+ * aber keine Kategorieseite (D3), auch unter Adressen wie
+ * „…_programm_kw_dozenten_…“. Nur mit „kategorie“ im Titel ist es eine
+ * Kursübersicht, etwa Fortbildungen für Kursleitende (D4).
+ */
+const TEACHER_TITLE = /lehrkraefte|dozent|kursleit/i;
+const CATEGORY_WORD = /kategorie/i;
+/**
+ * Eigene Wissenstexte (BAMF, Wissensmodule): allgemein formuliert und deshalb
+ * auch bei fremden Fragen hoch bewertet, auf Zusatz- und Ersatzplätzen
+ * irreführend.
+ */
+const KNOWLEDGE_TITLE = /^bamf_|wissensmodul/i;
 /** Mindestgröße des Reranker-Pools (topK), aus dem die Stufe wählt. */
 const SELECTION_POOL_MIN = 12;
 /** Ab so vielen Kursen mit Score ≥ FLOOR gilt die Frage als Kursfrage. */
@@ -165,6 +204,7 @@ const isUnitInterval = (n) => Number.isFinite(n) && n >= 0 && n <= 1;
 const isPositive = (n) => Number.isFinite(n) && n > 0;
 const isNonNegative = (n) => Number.isFinite(n) && n >= 0;
 const isSlotCount = (n) => Number.isInteger(n) && n >= 0 && n <= 2;
+const isCount = (n) => Number.isInteger(n) && n >= 0;
 const hasValue = (v) =>
   v !== undefined && v !== null && String(v).trim() !== "";
 
@@ -205,6 +245,7 @@ const UNIT_INTERVAL = [
 const POSITIVE = [isPositive, "eine Zahl größer 0 mit Dezimalpunkt"];
 const NON_NEGATIVE = [isNonNegative, "eine Zahl ab 0 mit Dezimalpunkt"];
 const SLOT_COUNT = [isSlotCount, "eine ganze Zahl von 0 bis 2"];
+const COUNT = [isCount, "eine ganze Zahl ab 0"];
 
 /** Stellgrößen mit Env-Override: Feld, Env-Name, Standard, [Prüfung, Erwartung]. */
 const ENV_SETTINGS = Object.freeze([
@@ -216,6 +257,12 @@ const ENV_SETTINGS = Object.freeze([
     "COURSE_SELECTION_PERSON_LOGIT",
     SELECTION_PERSON_LOGIT,
     NON_NEGATIVE,
+  ],
+  [
+    "maxCategory",
+    "COURSE_SELECTION_MAX_CATEGORY",
+    SELECTION_MAX_CATEGORY,
+    COUNT,
   ],
   ["infoSlots", "INFO_SLOTS", INFO_SLOTS, SLOT_COUNT],
   ["infoMinScore", "INFO_SLOTS_MIN_SCORE", INFO_SLOTS_MIN_SCORE, UNIT_INTERVAL],
@@ -237,14 +284,16 @@ function noticeInvalidEnv(invalid) {
 /**
  * Stellgrößen mit Env-Override (COURSE_SELECTION_TIE_SPAN und
  * COURSE_SELECTION_FLOOR je 0 bis 1, COURSE_SELECTION_TIE_LOGIT größer 0,
- * COURSE_SELECTION_PERSON_LOGIT ab 0, mit Dezimalpunkt; für die Infoplätze
+ * COURSE_SELECTION_PERSON_LOGIT ab 0, mit Dezimalpunkt;
+ * COURSE_SELECTION_MAX_CATEGORY ganzzahlig ab 0; für die Infoplätze
  * INFO_SLOTS 0 bis 2 ganzzahlig, INFO_SLOTS_MIN_SCORE 0 bis 1). Ungültige Werte
  * fallen auf den Standard zurück, ein gesetzter ungültiger Wert steht
  * einmal im Log; leer gilt als nicht gesetzt.
  * COURSE_SELECTION_KEEP/BAND sind ohne Wirkung (einmaliger Hinweis).
  * @param {Record<string, string|undefined>} [env]
  * @returns {{span:number, logitSpan:number, floor:number,
- *   personLogit:number, infoSlots:number, infoMinScore:number}}
+ *   personLogit:number, maxCategory:number, infoSlots:number,
+ *   infoMinScore:number}}
  */
 function selectionConfig(env = process.env) {
   noticeObsoleteEnv(env);
@@ -277,8 +326,80 @@ function normalizeSettings(settings) {
     personLogit: isNonNegative(s.personLogit)
       ? s.personLogit
       : SELECTION_PERSON_LOGIT,
+    maxCategory: isCount(s.maxCategory)
+      ? s.maxCategory
+      : SELECTION_MAX_CATEGORY,
   };
 }
+
+/**
+ * Kursübersicht, Kurssuche- oder Lehrkräfte-Seite nach dem Titel: nie auf
+ * einem Infoplatz und nie Ersatz nach Regel 6.
+ * @param {{title?: string}|null} row
+ * @returns {boolean}
+ */
+function isOverviewPage(row) {
+  const title = String(row?.title ?? "");
+  return COURSE_OVERVIEW_TITLE.test(title) || TEACHER_TITLE.test(title);
+}
+
+/**
+ * Eigener Wissenstext (BAMF, Wissensmodule) nach dem Titel.
+ * @param {{title?: string}|null} row
+ * @returns {boolean}
+ */
+function isKnowledgeText(row) {
+  return KNOWLEDGE_TITLE.test(String(row?.title ?? ""));
+}
+
+const isRow = (row) => row !== null && typeof row === "object";
+/** Kategorieseite nach Regel 6: kein datierter Kurs, Titel einer Kursübersicht. */
+const isCategoryRow = (row) => {
+  if (!isRow(row) || parseIsoDay(row.start_date) !== null) return false;
+  const title = String(row.title ?? "");
+  return TEACHER_TITLE.test(title)
+    ? CATEGORY_WORD.test(title)
+    : COURSE_OVERVIEW_TITLE.test(title);
+};
+/**
+ * Ersatz nach Regel 6: datierter Kurs oder eine Seite, die weder Übersicht
+ * oder Lehrkräfte-Seite noch eigener Wissenstext ist.
+ */
+const isReplacementRow = (row) =>
+  isRow(row) &&
+  (parseIsoDay(row.start_date) !== null ||
+    (!isOverviewPage(row) && !isKnowledgeText(row)));
+
+/**
+ * Regel 6: überzählige Kategorieseiten unter `chosen` und ihr Ersatz.
+ * @param {object[]} list - Kandidaten
+ * @param {number[]} chosen - gewählte Indizes
+ * @param {number} max - Höchstzahl, 0 = Regel aus
+ * @returns {null|{max:number, replaced:number, kept:number, drop:number[],
+ *   add:number[]}} `drop` und `add` gleich lang, beide in
+ *   Kandidatenreihenfolge; `kept`: überzählig ohne Ersatz.
+ */
+function capCategories(list, chosen, max) {
+  if (max === 0) return null;
+  const taken = new Set(chosen);
+  const categories = [...chosen]
+    .sort((a, b) => a - b)
+    .filter((i) => isCategoryRow(list[i]));
+  const excess = categories.length - max;
+  if (excess <= 0) return { max, replaced: 0, kept: 0, drop: [], add: [] };
+  const add = [];
+  for (let i = 0; i < list.length && add.length < excess; i++)
+    if (!taken.has(i) && isReplacementRow(list[i])) add.push(i);
+  // die rangniedrigsten Kategorieseiten weichen
+  const drop = categories.slice(categories.length - add.length);
+  return { max, replaced: add.length, kept: excess - add.length, drop, add };
+}
+
+/** Ergebnisfeld `categoryCap` (fehlt, wenn Regel 6 aus ist). */
+const capField = (cap) =>
+  cap
+    ? { categoryCap: { max: cap.max, replaced: cap.replaced, kept: cap.kept } }
+    : {};
 
 /**
  * Ordnet eine Kandidatenzeile ein.
@@ -500,7 +621,9 @@ function stepRule(eligible, slots, info, cfg, person = null) {
 }
 
 const ruleLabel = (cfg) =>
-  `stufe-span${cfg.span}-logit${cfg.logitSpan}-floor${cfg.floor}-deckel${MAX_NON_COURSE}-person${cfg.personLogit}`;
+  `stufe-span${cfg.span}-logit${cfg.logitSpan}-floor${cfg.floor}-deckel${MAX_NON_COURSE}-person${cfg.personLogit}${
+    cfg.maxCategory === 0 ? "" : `-kategorie${cfg.maxCategory}`
+  }`;
 
 /** Ergebnisfeld `person`, wenn Regel 2b nicht lief oder nichts erkannte. */
 const NO_PERSON = () => ({ keys: [], courses: 0, applied: false });
@@ -513,57 +636,101 @@ const NO_PERSON = () => ({ keys: [], courses: 0, applied: false });
  * @param {number} opts.topN - Obergrenze der Ausgabe.
  * @param {string} opts.today - ISO-Tag (Europe/Berlin).
  * @param {{span?:number, logitSpan?:number, floor?:number,
- *   personLogit?:number}} [opts.settings]
+ *   personLogit?:number, maxCategory?:number}} [opts.settings]
  * @param {string} [opts.query] - Suchanfrage, die auch der Reranker bekam
  *   (Regel 2b); fehlt sie, ist leer oder kein String: Regel 2b ruht.
+ * @param {object[]} [opts.reserve] - Regel 6: weitere Reranker-Treffer hinter
+ *   `candidates`, in Reranker-Folge; nur die Ersatzsuche für überzählige
+ *   Kategorieseiten greift darauf zu, wenn `candidates` nicht reicht.
+ *   `rerankRanks` zählt sie hinter `candidates` weiter.
  * @returns {{selected:object[], rerankRanks:number[], active:boolean,
  *   reason:string|null, changed:boolean, reordered:boolean,
  *   courseQuery:boolean, rule:string, swappedIn:object[],
  *   swappedOut:object[], person:{keys:string[], courses:number,
- *   applied:boolean}}}
+ *   applied:boolean}, categoryCap?:{max:number, replaced:number,
+ *   kept:number}}}
  *   `selected` in Ausgabereihenfolge. `rerankRanks[k]`: Rang von
  *   `selected[k]` vor der Stufe, 0-basiert in der Kandidatenreihenfolge
- *   (= Reranker-Folge, K-R3); im Rückfall 0 bis topN − 1. `changed`: andere
- *   Menge als die Score-Top-N; `reordered`: andere Reihenfolge als die
+ *   (= Reranker-Folge, K-R3); im Rückfall ohne Tausch nach Regel 6 genau
+ *   0 bis topN − 1. `changed`: andere Menge als die Score-Top-N; `reordered`: andere Reihenfolge als die
  *   Kandidatenreihenfolge der gewählten Menge.
  *   `swappedIn`/`swappedOut`: {row, rerankRank, score, naehe, state, kind,
  *   reason}; reason `datum` (Kurs gegen gleich relevanten mit zeitlichem
- *   Vorrang getauscht) oder `deckel` (Nicht-Kurs-Dokument durch Kurs ersetzt).
- *   Je Grund gibt es gleich viele ein- wie ausgewechselte Dokumente;
- *   `swappedIn` in Ausgabereihenfolge, `swappedOut` in Kandidatenreihenfolge.
+ *   Vorrang getauscht), `deckel` (Nicht-Kurs-Dokument durch Kurs ersetzt)
+ *   oder `kategorie` (Regel 6, als eigener Schritt danach angehängt).
+ *   Je Grund gibt es gleich viele ein- wie ausgewechselte Dokumente. Zuerst
+ *   stehen `datum` und `deckel` (`swappedIn` in Ausgabereihenfolge,
+ *   `swappedOut` in Kandidatenreihenfolge), danach `kategorie`, beide in
+ *   Kandidatenreihenfolge. Holt Regel 6 ein Dokument zurück, das die Stufe
+ *   ausgewechselt hatte, steht es in beiden Listen und wird ausgeliefert.
  *   `person` (Regel 2b): erkannte Schlüssel (Nachnamen, in
  *   Kandidatenreihenfolge), Zahl der Kurse mit Schlüssel und ob ein
  *   Führender einen Schlüssel trug. Nur für die Suchspur, die daraus keine
  *   Namen übernimmt (NAK-3).
+ *   `categoryCap` (fehlt, wenn Regel 6 aus ist): Höchstzahl, ersetzte und
+ *   mangels Ersatz behaltene überzählige Kategorieseiten, je Abschnitt.
  */
-function selectContexts(candidates, { topN, today, settings, query } = {}) {
+function selectContexts(
+  candidates,
+  { topN, today, settings, query, reserve } = {}
+) {
   const list = Array.isArray(candidates) ? candidates : [];
+  // Regel 6: Reserve hinter dem Pool (weitere Reranker-Treffer in Folge);
+  // nur die Ersatzsuche sieht sie, ihre Indizes folgen auf die des Pools
+  const pool =
+    Array.isArray(reserve) && reserve.length > 0 ? list.concat(reserve) : list;
   const n = Number.isFinite(topN) && topN > 0 ? Math.floor(topN) : 0;
   const cfg = normalizeSettings(settings);
   const rule = ruleLabel(cfg);
-  const identity = (reason) => ({
-    selected: list.slice(0, n),
-    rerankRanks: list.slice(0, n).map((_, i) => i),
-    active: false,
+  const todayDay = parseIsoDay(today);
+  const describeRow = (i, reason, c = classifyRow(pool[i], todayDay)) => ({
+    row: pool[i],
+    rerankRank: i,
+    score: c.score,
+    naehe: c.naehe,
+    state: c.state,
+    kind: c.course ? "kurs" : "info",
     reason,
-    changed: false,
-    reordered: false,
-    courseQuery: false,
-    rule,
-    swappedIn: [],
-    swappedOut: [],
-    person: NO_PERSON(),
   });
+  // Rückfall: Kandidatenreihenfolge; Regel 6 tauscht auch hier
+  const identity = (reason) => {
+    const base = list.slice(0, n).map((_, i) => i);
+    const cap = capCategories(pool, base, cfg.maxCategory);
+    const dropped = new Set(cap?.drop ?? []);
+    const ranks = base
+      .filter((i) => !dropped.has(i))
+      .concat(cap?.add ?? [])
+      .sort((a, b) => a - b);
+    return {
+      selected: ranks.map((i) => pool[i]),
+      rerankRanks: ranks,
+      active: false,
+      reason,
+      changed: (cap?.replaced ?? 0) > 0,
+      reordered: false,
+      courseQuery: false,
+      rule,
+      swappedIn: (cap?.add ?? []).map((i) => describeRow(i, "kategorie")),
+      swappedOut: (cap?.drop ?? []).map((i) => describeRow(i, "kategorie")),
+      person: NO_PERSON(),
+      ...capField(cap),
+    };
+  };
 
   if (list.length === 0 || n === 0) return identity("empty");
-  const todayDay = parseIsoDay(today);
   if (todayDay === null) return identity("no_today");
 
   const info = list.map((row) => classifyRow(row, todayDay));
   if (!info.some((i) => i.score !== null)) return identity("degraded");
 
   const all = list.map((_, i) => i);
-  const isScoredCourse = (i) => info[i].course && info[i].score !== null;
+  // Klassifikation auch für Ersatz aus der Reserve (Index ≥ list.length)
+  const infoOf = (i) =>
+    i < list.length ? info[i] : classifyRow(pool[i], todayDay);
+  const isScoredCourse = (i) => {
+    const c = infoOf(i);
+    return c.course && c.score !== null;
+  };
   const courses = all.filter(isScoredCourse);
   if (courses.length < 2) return identity("few_courses");
 
@@ -615,25 +782,28 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
     person
   );
 
+  const chosen = new Set([...picks, ...others]);
+
+  // Regel 6: überzählige Kategorieseiten (nie Kurse, also unter `others`)
+  // weichen; Ersatzkurse hinter die Kursplätze der Stufenregel
+  const cap = capCategories(pool, [...chosen], cfg.maxCategory);
+  const dropped = new Set(cap?.drop ?? []);
+  const added = cap?.add ?? [];
+  const finalPicks = picks.concat(added.filter(isScoredCourse));
+  const finalChosen = new Set(
+    [...chosen].filter((i) => !dropped.has(i)).concat(added)
+  );
+
   // Ausgabe: Nicht-Kurs-Dokumente auf ihrem Platz der Kandidatenreihenfolge,
   // die Kursplätze in der Folge der Stufenregel.
-  const chosen = new Set([...picks, ...others]);
-  const reference = all.filter((i) => chosen.has(i));
+  const reference = [...finalChosen].sort((a, b) => a - b);
   let nextPick = 0;
   const ordered = reference.map((i) =>
-    isScoredCourse(i) ? picks[nextPick++] : i
+    isScoredCourse(i) ? finalPicks[nextPick++] : i
   );
   const reordered = ordered.some((i, k) => i !== reference[k]);
 
-  const describe = (i, reason) => ({
-    row: list[i],
-    rerankRank: i,
-    score: info[i].score,
-    naehe: info[i].naehe,
-    state: info[i].state,
-    kind: info[i].course ? "kurs" : "info",
-    reason,
-  });
+  const describe = (i, reason) => describeRow(i, reason, infoOf(i));
   // Ausgewechselt: Kurse nur per Stufenregel, Nicht-Kurse nur per Deckel.
   const outIdx = base.filter((i) => !chosen.has(i));
   const swappedOut = outIdx.map((i) =>
@@ -648,9 +818,12 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
   const swappedIn = newPicks.map((i, k) =>
     describe(i, k < datumOut ? "datum" : "deckel")
   );
+  // Regel 6 als eigener Schritt danach (Grund `kategorie`)
+  swappedOut.push(...(cap?.drop ?? []).map((i) => describe(i, "kategorie")));
+  swappedIn.push(...added.map((i) => describe(i, "kategorie")));
 
   return {
-    selected: ordered.map((i) => list[i]),
+    selected: ordered.map((i) => pool[i]),
     rerankRanks: ordered,
     active: true,
     reason: null,
@@ -667,6 +840,7 @@ function selectContexts(candidates, { topN, today, settings, query } = {}) {
           applied: personApplied,
         }
       : NO_PERSON(),
+    ...capField(cap),
   };
 }
 
@@ -675,9 +849,12 @@ module.exports = {
   SELECTION_TIE_LOGIT,
   SELECTION_PERSON_LOGIT,
   SELECTION_FLOOR,
+  SELECTION_MAX_CATEGORY,
   SELECTION_POOL_MIN,
   COURSE_QUERY_MIN,
   MAX_NON_COURSE,
+  isOverviewPage,
+  isKnowledgeText,
   parseIsoDay,
   berlinToday,
   selectionConfig,

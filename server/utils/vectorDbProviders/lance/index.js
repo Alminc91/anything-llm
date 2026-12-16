@@ -61,6 +61,9 @@ const COURSE_COLUMN_SQL_TYPES = Object.freeze({
   bookable: "BOOLEAN",
 });
 
+/** Kategorieregel an (Regel 6 in contextSelection.js, 0 = aus)? */
+const categoryCapOn = (selection) => selection?.settings?.maxCategory > 0;
+
 // hasCourseMetadata-Cache: namespace → {value, at}
 const courseMetadataCache = new Map();
 const COURSE_METADATA_CACHE_MS = 10 * 60 * 1000;
@@ -364,11 +367,18 @@ class LanceDb extends VectorDatabase {
     // Stufe wählt daraus. Ohne Stufe exakt der bisherige Aufruf (topK = topN).
     const selectionOn = selection?.enabled === true;
     const rerankTopK = selectionOn ? Math.max(topN, SELECTION_POOL_MIN) : topN;
+    // Kategorieregel: alle Kandidaten zurück, der Rest hinter rerankTopK ist
+    // nur Reserve für den Ersatz von Kategorieseiten
+    const capOn = selectionOn && categoryCapOn(selection);
     let selectionResult = null;
 
     const rerankStart = Date.now();
     await reranker
-      .rerank(query, vectorSearchResults, { topK: rerankTopK })
+      .rerank(query, vectorSearchResults, {
+        topK: capOn
+          ? Math.max(rerankTopK, vectorSearchResults.length)
+          : rerankTopK,
+      })
       .then((rerankResults) => {
         const passes = (item) => {
           if (this.distanceToSimilarity(item._distance) < similarityThreshold)
@@ -387,8 +397,11 @@ class LanceDb extends VectorDatabase {
           // Heutige Auswahl = die zulässigen unter den ersten topN; sie ist
           // genau der Anfang von `eligible`. Die Stufe behält deren Anzahl
           // (nie weniger, nie mehr Dokumente als heute).
-          const ok = rerankResults.map(passes);
-          const eligible = rerankResults.filter((_, i) => ok[i]);
+          const ranked = capOn
+            ? rerankResults.slice(0, rerankTopK)
+            : rerankResults;
+          const ok = ranked.map(passes);
+          const eligible = ranked.filter((_, i) => ok[i]);
           const todaysCount = ok.slice(0, topN).filter(Boolean).length;
           selectionResult = selectContexts(eligible, {
             topN: todaysCount,
@@ -396,7 +409,11 @@ class LanceDb extends VectorDatabase {
             settings: selection.settings,
             // dieselbe Anfrage wie der Reranker (Kursleitung, Regel 2b, D2)
             query,
+            ...(capOn
+              ? { reserve: rerankResults.slice(rerankTopK).filter(passes) }
+              : {}),
           });
+          this.logCategoryCap(namespace, selectionResult);
           chosen = selectionResult.selected;
         } else {
           chosen = rerankResults.filter(passes);
@@ -1020,15 +1037,25 @@ class LanceDb extends VectorDatabase {
       };
     };
 
+    // Kategorieregel: alle Kandidaten zurück, der Rest hinter rerankTopK ist
+    // nur Reserve für den Ersatz von Kategorieseiten
+    const capOn = selectionOn && categoryCapOn(selection);
+    const baseTopK =
+      poolTopK === null ? rerankTopK : Math.max(rerankTopK, poolTopK);
     let ordered = candidates;
+    let reserve = [];
     const rerankStart = Date.now();
     await reranker
       .rerank(query, candidates, {
-        topK: poolTopK === null ? rerankTopK : Math.max(rerankTopK, poolTopK),
+        topK: capOn ? Math.max(baseTopK, candidates.length) : baseTopK,
       })
       .then((rerankResults) => {
         if (!Array.isArray(rerankResults) || rerankResults.length === 0) return;
         ordered = rerankResults;
+        if (capOn) {
+          ordered = rerankResults.slice(0, baseTopK);
+          reserve = rerankResults.slice(rerankTopK);
+        }
         if (poolTopK === null) return;
         result.pool = rerankResults.slice(0, poolTopK).map(toSource);
         ordered = rerankResults.slice(0, rerankTopK);
@@ -1042,7 +1069,7 @@ class LanceDb extends VectorDatabase {
     const rerankMs = Date.now() - rerankStart;
 
     // Ohne Reranker-Scores (Degradation) liefert die Stufe ordered.slice(0, topN)
-    // — identisch zur bisherigen Schleife.
+    // — identisch zur bisherigen Schleife, bis auf die Kategorieregel.
     const selectionResult = selectionOn
       ? selectContexts(ordered, {
           topN,
@@ -1050,8 +1077,10 @@ class LanceDb extends VectorDatabase {
           settings: selection.settings,
           // dieselbe Anfrage wie der Reranker (Kursleitung, Regel 2b, D2)
           query,
+          ...(capOn ? { reserve } : {}),
         })
       : null;
+    this.logCategoryCap(namespace, selectionResult);
     const finalItems = selectionResult ? selectionResult.selected : ordered;
 
     for (const item of finalItems) {
@@ -1524,6 +1553,21 @@ class LanceDb extends VectorDatabase {
   }
 
   /**
+   * Kategorieregel (Regel 6 in contextSelection.js): eine Zeile je Suche, in
+   * der die Regel überzählige Kategorieseiten fand.
+   * Nur Zahlen und Workspace, keine Inhalte.
+   * @param {string} namespace
+   * @param {object|null} selectionResult - Ergebnis von selectContexts
+   */
+  logCategoryCap(namespace, selectionResult) {
+    const cap = selectionResult?.categoryCap;
+    if (!cap || cap.replaced + cap.kept === 0) return;
+    this.logger(
+      `Auswahlstufe: ${namespace}: Kategorieregel (höchstens ${cap.max}): ${cap.replaced} Kategorieseiten ersetzt, ${cap.kept} ohne Ersatz behalten`
+    );
+  }
+
+  /**
    * Auswahlstufe hinter dem Reranker (contextSelection.js): aktiv, wenn das
    * SystemSetting `course_selection` an ist (Standard: an) und die Tabelle
    * Kursmetadaten trägt. Non-throwing — jeder Fehler schaltet die Stufe ab
@@ -1531,7 +1575,7 @@ class LanceDb extends VectorDatabase {
    * @param {string} namespace
    * @returns {Promise<{enabled:boolean, reason:string|null, today?:string,
    *   settings?:{span:number, logitSpan:number, floor:number,
-   *   personLogit:number}}>}
+   *   personLogit:number, maxCategory:number}}>}
    */
   async resolveCourseSelection(namespace) {
     try {

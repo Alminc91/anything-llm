@@ -79,7 +79,13 @@ const row = (id, sources) => ({
 
 let connector;
 let performSimilaritySearch;
-const ask = async ({ sources, infoSources, history = [], cards = "off" }) => {
+const ask = async ({
+  sources,
+  infoSources,
+  history = [],
+  cards = "off",
+  chatMode = "chat",
+}) => {
   EmbedChats.new.mockClear();
   connector.compressMessages.mockClear();
   EmbedChats.forEmbedByUser.mockResolvedValue(history.map((h) => ({ ...h })));
@@ -94,7 +100,7 @@ const ask = async ({ sources, infoSources, history = [], cards = "off" }) => {
     { locals: {}, write: (c) => written.push(c), on() {}, removeListener() {} },
     {
       id: 3,
-      chat_mode: "chat",
+      chat_mode: chatMode,
       message_limit: 20,
       visual_config: JSON.stringify({ courseCards: cards }),
       workspace: { id: 1, slug: "ws", topN: 4, messagesLimit: null },
@@ -103,11 +109,12 @@ const ask = async ({ sources, infoSources, history = [], cards = "off" }) => {
     "sess",
     { conversationId: "conv", displayMode: "bubble" }
   );
-  const { response } = EmbedChats.new.mock.calls[0][0];
+  // Bei der Abweisung im Modus query wird weder gefragt noch gespeichert
+  const response = EmbedChats.new.mock.calls[0]?.[0].response;
   return {
-    contextTexts: connector.compressMessages.mock.calls[0][0].contextTexts,
-    stored: response.sources,
-    courseSources: response.courseSources,
+    contextTexts: connector.compressMessages.mock.calls[0]?.[0].contextTexts,
+    stored: response?.sources,
+    courseSources: response?.courseSources,
     written: written.join(""),
   };
 };
@@ -218,6 +225,30 @@ test("NAK-3: Abschnitt aus dem Rückgriff nicht noch einmal als Zusatz", async (
   });
   expect(contextTexts).toEqual(texts("a", "kontakt", "agb"));
   expect(ids(stored)).toEqual(["a", "agb"]);
+});
+
+describe("Modus query, normale Suche und Rückgriff leer", () => {
+  const REFUSAL = "There is no relevant information in this workspace";
+
+  test("ein Infoplatz: das Modell antwortet daraus, kein Abweisungstext", async () => {
+    const { contextTexts, stored, written } = await ask({
+      sources: [],
+      infoSources: [info("kontakt")],
+      chatMode: "query",
+    });
+    expect(connector.getChatCompletion).toHaveBeenCalledTimes(1);
+    expect(contextTexts).toEqual(texts("kontakt"));
+    expect(ids(stored)).toEqual(["kontakt"]);
+    expect(written).toContain("Ja.");
+    expect(written).not.toContain(REFUSAL);
+  });
+
+  test("ohne Infoplatz: Abweisungstext wie bisher, das Modell wird nicht gefragt", async () => {
+    const { stored, written } = await ask({ sources: [], chatMode: "query" });
+    expect(connector.getChatCompletion).not.toHaveBeenCalled();
+    expect(stored).toBeUndefined();
+    expect(written).toContain(REFUSAL);
+  });
 });
 
 test("Kurskarten gleich, ob mit oder ohne Zusatz", async () => {

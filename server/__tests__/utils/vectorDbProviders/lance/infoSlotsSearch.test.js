@@ -54,6 +54,7 @@ const inDays = (n) => {
 
 const SEARCH = "Öffnungszeiten für Yoga-Kurse";
 const ORIGINAL = "Geheimfrage Öffnungszeiten";
+const NUMBER = "26W1001";
 const VECTOR = [1, 0, 0, 0];
 const PUBLISHED = "1/1/2026, 10:00:00 AM";
 const PINNED = `title:gepinnt.html-timestamp:${PUBLISHED}`;
@@ -120,6 +121,12 @@ const courseRow = (id, i) => ({
   price: 50 + i,
 });
 
+// Kurs, den nur die Kursnummernsuche nach vorn bringt: Score 0 zu jeder Frage
+const numberRow = {
+  ...courseRow("nummer", 16),
+  text: `Titel: Töpfern\nKursnummer: ${NUMBER}\n\nKursbeschreibung: Ton.`,
+};
+
 // Ausschluss wie courseSearchExclusion, hier für eine Seite
 const EXCLUSION = {
   clauses: ["id NOT IN ('agb')"],
@@ -157,7 +164,8 @@ beforeAll(async () => {
   const { client } = await lance.connect();
   const pages = Object.keys(PAGES).map(pageRow);
   await lance.updateOrCreateCollection(client, pages, NS);
-  await lance.updateOrCreateCollection(client, COURSES.map(courseRow), NS);
+  const courses = [...COURSES.map(courseRow), numberRow];
+  await lance.updateOrCreateCollection(client, courses, NS);
   await lance.updateOrCreateCollection(client, pages, NS_PAGES);
 }, 60000);
 
@@ -180,6 +188,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.INFO_SLOTS;
   delete process.env.INFO_SLOTS_MIN_SCORE;
+  delete process.env.COURSE_SELECTION_MAX_CATEGORY;
   console.log.mockRestore();
   SearchTrace.writeTrace.mockRestore();
 });
@@ -234,6 +243,33 @@ describe("Zusatz im eigenen Feld", () => {
     expect(ids(result.infoSources)).toEqual(["agb"]);
   });
 
+  test("Kurs per Kursnummer verdrängt die Kontaktseite: Sie kommt als Zusatz wieder (AK-1)", async () => {
+    // zur Suchfrage drei klare Kurse, dann die Kontaktseite, der Rest weit
+    // dahinter: Sie steht auf dem letzten Platz der topN
+    const SCORES = { k0: 0.95, k1: 0.94, k2: 0.93, kontakt: 0.5 };
+    mockRerank.mockImplementation(async (query, docs, opts) =>
+      query === ORIGINAL
+        ? scored(query, docs, opts)
+        : docs
+            .map((d) => ({ ...d, rerank_score: SCORES[d.id] ?? 0.01 }))
+            .sort((a, b) => b.rerank_score - a.rerank_score)
+            .slice(0, opts.topK)
+    );
+    const without = await search({ infoQuery: ORIGINAL });
+    const courses = ids(without.sources).slice(0, 3);
+    expect([...courses].sort()).toEqual(["k0", "k1", "k2"]);
+    expect(ids(without.sources)).toEqual([...courses, "kontakt"]);
+    expect(ids(without.infoSources)).toEqual(["agb"]);
+
+    // gezählt wird nach der Kursnummernsuche, nicht im Ergebnis davor
+    const result = await search({
+      input: `${SEARCH} ${NUMBER}`,
+      infoQuery: ORIGINAL,
+    });
+    expect(ids(result.sources)).toEqual(["nummer", ...courses]);
+    expect(ids(result.infoSources)).toEqual(["kontakt", "agb"]);
+  });
+
   test("angeheftete Dokumente und ausgeschlossene Kurse nie im Zusatz (NAK-5)", async () => {
     courseSearchExclusion.mockResolvedValue(EXCLUSION);
     for (const infoQuery of [ORIGINAL, SEARCH]) {
@@ -263,6 +299,9 @@ describe("Aufrufe je Frage (AK-4, AK-5)", () => {
   });
 
   test("umgeschrieben: je zwei Aufrufe, der normale Lauf mit topK wie vorher", async () => {
+    // die Kategorieregel (KIE-619) ließe den normalen Lauf alle Kandidaten
+    // zurückgeben
+    process.env.COURSE_SELECTION_MAX_CATEGORY = "0";
     await search({ infoQuery: ORIGINAL });
     expect(embed.mock.calls.map(([text]) => text).sort()).toEqual(
       [SEARCH, ORIGINAL].sort()
@@ -290,6 +329,51 @@ describe("Aufrufe je Frage (AK-4, AK-5)", () => {
   });
 });
 
+describe("Kategorieregel davor (KIE-619, AK-4)", () => {
+  // Zur Suchfrage: zwei Übersichten vor zwei Kursen, dann die Kontaktseite.
+  // Die Regel ersetzt die zweite Übersicht durch die Kontaktseite.
+  const SCORES = {
+    kategorie: 0.9,
+    suche: 0.85,
+    k0: 0.8,
+    k1: 0.7,
+    kontakt: 0.2,
+  };
+  beforeEach(() => {
+    mockRerank.mockImplementation(async (query, docs, opts) =>
+      query === ORIGINAL
+        ? scored(query, docs, opts)
+        : docs
+            .map((d) => ({
+              ...d,
+              rerank_score: SCORES[d.id] ?? (d.id === "agb" ? 0.1 : 0.01),
+            }))
+            .sort((a, b) => b.rerank_score - a.rerank_score)
+            .slice(0, opts.topK)
+    );
+  });
+
+  test.each([
+    ["eigene Suche", ORIGINAL],
+    ["gemeinsamer Pool", SEARCH],
+  ])(
+    "%s: aufgefüllt auf 2 Infoseiten, gezählt nach der Kategorieregel",
+    async (_n, infoQuery) => {
+      const result = await search({ infoQuery });
+      const courses = ids(result.sources).slice(1, 3);
+      expect([...courses].sort()).toEqual(["k0", "k1"]);
+      expect(ids(result.sources)).toEqual(["kategorie", ...courses, "kontakt"]);
+      expect(ids(result.infoSources)).toEqual(["agb"]);
+
+      // Regel aus: keine Infoseite in der Auswahl, beide kommen dazu
+      process.env.COURSE_SELECTION_MAX_CATEGORY = "0";
+      const without = await search({ infoQuery });
+      expect(ids(without.sources)).toEqual(["kategorie", "suche", ...courses]);
+      expect(ids(without.infoSources)).toEqual(["kontakt", "agb"]);
+    }
+  );
+});
+
 describe("Abgeschaltet oder nicht zuständig", () => {
   test("INFO_SLOTS=0: Ergebnis und Aufrufe wie ohne infoQuery (AK-6)", async () => {
     process.env.INFO_SLOTS = "0";
@@ -299,8 +383,6 @@ describe("Abgeschaltet oder nicht zuständig", () => {
       ids(docs),
       opts,
     ]);
-    embed.mockClear();
-    mockRerank.mockClear();
     for (const infoQuery of [ORIGINAL, SEARCH]) {
       embed.mockClear();
       mockRerank.mockClear();
@@ -373,6 +455,23 @@ describe("Fehler der Zusatzsuche ändern nichts (NAK-1, HC3, HC5)", () => {
     expect(unhandled).toEqual([]);
   };
 
+  // Führt run aus: genau ein Timer der Zeitgrenze, und er wird gelöscht
+  const expectTimerCleared = async (run) => {
+    const set = jest.spyOn(global, "setTimeout");
+    const clear = jest.spyOn(global, "clearTimeout");
+    try {
+      await run();
+      const timers = set.mock.results
+        .filter((_, i) => set.mock.calls[i][1] > 1000)
+        .map((r) => r.value);
+      expect(timers).toHaveLength(1);
+      expect(clear.mock.calls.map(([t]) => t)).toContain(timers[0]);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
+  };
+
   test("Einbettung der Originalfrage wirft", async () => {
     embed.mockImplementation(async (text) => {
       if (text === ORIGINAL) throw new Error(`Fehler bei ${text}`);
@@ -391,42 +490,20 @@ describe("Fehler der Zusatzsuche ändern nichts (NAK-1, HC3, HC5)", () => {
   });
 
   test("Suche hängt: nach 3 s weiter ohne Zusatz, kein Timer bleibt", async () => {
-    const set = jest.spyOn(global, "setTimeout");
-    const clear = jest.spyOn(global, "clearTimeout");
-    try {
-      mockRerank.mockImplementation((query, docs, opts) =>
-        query === ORIGINAL ? new Promise(() => {}) : scored(query, docs, opts)
-      );
+    mockRerank.mockImplementation((query, docs, opts) =>
+      query === ORIGINAL ? new Promise(() => {}) : scored(query, docs, opts)
+    );
+    await expectTimerCleared(async () => {
       const start = Date.now();
       await expectPlain("timeout");
       const ms = Date.now() - start;
       expect(ms).toBeGreaterThanOrEqual(2900);
       expect(ms).toBeLessThan(4500);
-      const timers = set.mock.results
-        .filter((_, i) => set.mock.calls[i][1] > 1000)
-        .map((r) => r.value);
-      expect(timers).toHaveLength(1);
-      expect(clear.mock.calls.map(([t]) => t)).toContain(timers[0]);
-    } finally {
-      set.mockRestore();
-      clear.mockRestore();
-    }
+    });
   }, 10000);
 
   test("schnelle Suche: der Timer der Zeitgrenze wird gelöscht", async () => {
-    const set = jest.spyOn(global, "setTimeout");
-    const clear = jest.spyOn(global, "clearTimeout");
-    try {
-      await search({ infoQuery: ORIGINAL });
-      const timers = set.mock.results
-        .filter((_, i) => set.mock.calls[i][1] > 1000)
-        .map((r) => r.value);
-      expect(timers).toHaveLength(1);
-      expect(clear.mock.calls.map(([t]) => t)).toContain(timers[0]);
-    } finally {
-      set.mockRestore();
-      clear.mockRestore();
-    }
+    await expectTimerCleared(() => search({ infoQuery: ORIGINAL }));
   });
 
   test("normale Suche wirft, Zusatzsuche auch: nur der normale Fehler, keine unbehandelte Ablehnung", async () => {

@@ -196,7 +196,7 @@ describe("NAK-3: Suchspur ohne Namen und Fragetext", () => {
           { matched: false, courses: 0, applied: false },
         ]);
         expect(traces[0].selection.rule).toBe(
-          "stufe-span0.02-logit1-floor0.3-deckel1-person1.5"
+          "stufe-span0.02-logit1-floor0.3-deckel1-person1.5-kategorie1"
         );
         const json = JSON.stringify(traces).toLowerCase();
         expect(json).not.toContain("beispiel");
