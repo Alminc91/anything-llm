@@ -71,8 +71,8 @@
  *    Regeln 1 bis 5, in jedem Zweig, stehen unter den gewählten Dokumenten
  *    höchstens so viele Kategorieseiten (Kursübersichten und Kurssuche nach
  *    dem Titel, COURSE_OVERVIEW_TITLE), gezählt je Abschnitt. Lehrkräfte-
- *    Seiten zählen nicht (D3): Profile verschiedener Personen ersetzen sich
- *    nicht. Die rangniedrigsten überzähligen weichen den nächstbesten Kursen
+ *    Seiten ohne „kategorie“ im Titel zählen nicht (D3, D4): Profile
+ *    verschiedener Personen ersetzen sich nicht. Die rangniedrigsten überzähligen weichen den nächstbesten Kursen
  *    oder Infoseiten der Kandidatenreihenfolge (ohne Boden; Lehrkräfte-Seiten
  *    und eigene Wissenstexte nicht), auch hinter dem Pool der Stufe
  *    (`reserve`). Fehlt Ersatz, bleiben sie: nie weniger Dokumente.
@@ -123,10 +123,12 @@ const COURSE_OVERVIEW_TITLE =
   /kategorie|_kurse_|_kurse\.|_programm_|kursuebersicht|kurssuche(_liste)?\.html|kurssuche_suche|_programm\.html|kursprogramm_/i;
 /**
  * Titel von Lehrkräfte-Seiten (Listen und Profile): nie Zusatz und nie Ersatz,
- * aber keine Kategorieseite (D3). Trifft ein Titel beide Muster, ist er eine
- * Kursübersicht.
+ * aber keine Kategorieseite (D3), auch unter Adressen wie
+ * „…_programm_kw_dozenten_…“. Nur mit „kategorie“ im Titel ist es eine
+ * Kursübersicht, etwa Fortbildungen für Kursleitende (D4).
  */
 const TEACHER_TITLE = /lehrkraefte|dozent|kursleit/i;
+const CATEGORY_WORD = /kategorie/i;
 /**
  * Eigene Wissenstexte (BAMF, Wissensmodule): allgemein formuliert und deshalb
  * auch bei fremden Fragen hoch bewertet, auf Zusatz- und Ersatzplätzen
@@ -352,10 +354,13 @@ function isKnowledgeText(row) {
 
 const isRow = (row) => row !== null && typeof row === "object";
 /** Kategorieseite nach Regel 6: kein datierter Kurs, Titel einer Kursübersicht. */
-const isCategoryRow = (row) =>
-  isRow(row) &&
-  parseIsoDay(row.start_date) === null &&
-  COURSE_OVERVIEW_TITLE.test(String(row.title ?? ""));
+const isCategoryRow = (row) => {
+  if (!isRow(row) || parseIsoDay(row.start_date) !== null) return false;
+  const title = String(row.title ?? "");
+  return TEACHER_TITLE.test(title)
+    ? CATEGORY_WORD.test(title)
+    : COURSE_OVERVIEW_TITLE.test(title);
+};
 /**
  * Ersatz nach Regel 6: datierter Kurs oder eine Seite, die weder Übersicht
  * oder Lehrkräfte-Seite noch eigener Wissenstext ist.

@@ -280,9 +280,9 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
    werden Abschnitte: Zwei Abschnitte derselben Übersicht sind zwei Kategorieseiten.
    - **Lehrkräfte-Seiten** (Titel mit `lehrkraefte`, `dozent` oder `kursleit`, Namensregel
      `TEACHER_TITLE`) zählen nicht als Kategorieseite und bleiben stehen (D3), weil Profile
-     verschiedener Personen einander nicht ersetzen. Im Volltest kam keine vor. Trifft ein Titel
-     beide Namensregeln, ist er eine Kursübersicht; das gilt auch für Profile unter Adressen wie
-     `…_programm_kw_dozenten_…`.
+     verschiedener Personen einander nicht ersetzen. Im Volltest kam keine vor. Das gilt auch für
+     Profile unter Adressen wie `…_programm_kw_dozenten_…`. Nur mit `kategorie` im Titel ist eine
+     solche Seite eine Kursübersicht, etwa Fortbildungen für Kursleitende (D4).
    - Die rangniedrigsten überzähligen weichen den nächstbesten Kursen oder Infoseiten in
      Reranker-Folge, zuerst aus dem Pool, dann aus der Reserve dahinter. Ein Mindestscore gilt
      für den Ersatz nicht. Ähnlichkeitsschwelle, Metadatenfilter, angeheftete Dokumente und

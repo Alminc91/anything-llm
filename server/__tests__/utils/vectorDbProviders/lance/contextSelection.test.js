@@ -2113,7 +2113,7 @@ describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
     });
   });
 
-  describe("Lehrkräfte-Seiten (D3)", () => {
+  describe("Lehrkräfte-Seiten (D3, D4)", () => {
     const NICHTS = { max: 1, replaced: 0, kept: 0 };
 
     test("mehrere Dozentenprofile bleiben stehen", () => {
@@ -2173,14 +2173,26 @@ describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
       expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
     });
 
-    test("trifft ein Titel beide Muster, ist er eine Kursübersicht", () => {
-      const c = [
-        kat("a", 0.9),
-        { ...profil("p", 0.8), title: "vhs_dozenten_kategorie.html" },
-        info("kontakt", 0.1),
-      ];
-      expect(ids(run(c, 2, CAP(1)).selected)).toEqual(["a", "kontakt"]);
-    });
+    test.each([
+      ["vhs_programm_kw_dozenten_beispiel-anna_26_.html", false],
+      ["vhs_programm_kw_bereich_dozenten_dsnr_1_kathauptalt_2_.html", false],
+      ["vhs_kurse_lehrkraefte.html", false],
+      ["vhs_lehrkraefte-train-the-trainer_kategorie_12.html", true],
+      ["vhs_kurse_Kategorie_Fortbildung+fuer+Kursleitende_3.html", true],
+    ])(
+      "Lehrkräfte-Muster im Titel: Kursübersicht nur mit „kategorie“ (%s: %s)",
+      (title, overview) => {
+        const seite = { ...profil("p", 0.8), title };
+        const c = [kat("a", 0.9), seite, info("kontakt", 0.1)];
+        expect(ids(run(c, 2, CAP(1)).selected)).toEqual([
+          "a",
+          overview ? "kontakt" : "p",
+        ]);
+        // in beiden Fällen nie Ersatz
+        const ersatz = [kat("a", 0.9), kat("b", 0.85), seite];
+        expect(ids(run(ersatz, 2, CAP(1)).selected)).toEqual(["a", "b"]);
+      }
+    );
   });
 
   describe("Ersatz nach Rang", () => {

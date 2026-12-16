@@ -223,6 +223,7 @@ describe("Namensregeln aus der Auswahlstufe (KIE-619)", () => {
       "vhs_Dozentin_beispiel.html",
       "vhs_kursleitung_beispiel.html",
       "vhs_programm_dozenten_kategorie.html",
+      "vhs_programm_kw_dozenten_beispiel-anna_26_.html",
     ];
     const other = [
       "vhs_kontakt.html",

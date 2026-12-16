@@ -8,7 +8,7 @@ Alle wichtigen Änderungen am AnythingLLM Server werden hier dokumentiert.
 
 - **Anlass:** Kursübersichten belegten oft mehrere Quellenplätze. Der Übersichts-Deckel der Auswahlstufe greift erst ab 3 Kursen mit Score ≥ 0,3; am 14.12.2026 hatten von 643 Fragen 172 trotzdem mindestens 2 Kategorieseiten unter 4 Quellen.
 - **Regel:** Nach der Auswahlstufe bleibt höchstens 1 Kategorieseite (Kursübersicht oder Kurssuche nach dem Titel). Überzählige weichen den nächstbesten Kursen oder Infoseiten in Reranker-Folge, auch hinter dem Pool von 12. Ersatz ist nie eine andere Kategorieseite, nie eine Lehrkräfte-Seite und nie ein eigener Wissenstext (`bamf_…`, `wissensmodul`); Ähnlichkeitsschwelle und Filter gelten wie für jeden Treffer. Fehlt Ersatz, bleibt die Kategorieseite. Die Zahl der Dokumente ändert sich nie.
-- **Lehrkräfte-Seiten** (Dozentenprofile und Listen) zählen nicht als Kategorieseite und bleiben stehen (D3); für die Infoplätze ändert sich nichts.
+- **Lehrkräfte-Seiten** (Dozentenprofile und Listen) zählen nicht als Kategorieseite und bleiben stehen (D3), außer ihr Titel enthält `kategorie` (Fortbildungen für Lehrkräfte, D4); für die Infoplätze ändert sich nichts.
 - **Messung (15.12.2026, 643 Fragen, blind bewertet):** Regel zusammen mit 6 statt 4 Quellen: richtig 59 → 63 %, falsch 8 → 6 %. Die 6 Quellen sind die Workspace-Einstellung `topN` und gehören nicht zu dieser Änderung.
 - **Kosten:** kein weiterer Aufruf. Der Reranker bewertet dieselben Kandidaten wie vorher und gibt sie jetzt alle zurück.
 - **Infoplätze (KIE-606):** aufgefüllt wird weiter auf 2 Infoseiten, gezählt nach der Kategorieregel.
