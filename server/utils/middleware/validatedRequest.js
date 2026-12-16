@@ -108,6 +108,35 @@ async function validateMultiUserRequest(request, response, next) {
   next();
 }
 
+/**
+ * Prüft eine Anfrage wie validatedRequest, ohne zu antworten (UP-01a F3,
+ * F4): für Endpunkte, die ohne Anmeldung erreichbar bleiben und nur
+ * angemeldeten Nutzern alles zeigen. Angemeldet ist, wen validatedRequest
+ * durchlässt; im Einzelbenutzerbetrieb ohne Passwort also jeder.
+ * @param {import("express").Request} request
+ * @returns {Promise<boolean>} true, wenn validatedRequest die Anfrage durchließe
+ */
+async function passesValidatedRequest(request) {
+  let passed = false;
+  const probe = {
+    locals: {},
+    status: () => probe,
+    json: () => probe,
+    sendStatus: () => probe,
+    end: () => probe,
+  };
+  try {
+    await validatedRequest(request, probe, () => {
+      passed = true;
+    });
+  } catch (error) {
+    console.error("passesValidatedRequest:", error.message);
+    return false;
+  }
+  return passed;
+}
+
 module.exports = {
   validatedRequest,
+  passesValidatedRequest,
 };

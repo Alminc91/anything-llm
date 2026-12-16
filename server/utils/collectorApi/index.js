@@ -76,15 +76,20 @@ class CollectorApi {
    * - Will append the options and optional metadata to the request body
    * @param {string} filename - The filename of the document to process
    * @param {Object} metadata - Optional metadata key:value pairs
+   * @param {Object} processOptions - Additional options for processing
+   * @param {string} processOptions.originalFilename - The user-facing filename when `filename` is a unique hotdir name
    * @returns {Promise<Object>} - The response from the collector API
    */
-  async processDocument(filename = "", metadata = {}) {
+  async processDocument(filename = "", metadata = {}, processOptions = {}) {
     if (!filename) return false;
 
     const data = JSON.stringify({
       filename,
       metadata,
-      options: this.#attachOptions(),
+      options: {
+        ...this.#attachOptions(),
+        originalFilename: processOptions.originalFilename || null,
+      },
     });
 
     return await fetch(`${this.endpoint}/process`, {
@@ -256,14 +261,19 @@ class CollectorApi {
    * Parse a document without processing it
    * - Will append the options to the request body
    * @param {string} filename - The filename of the document to parse
+   * @param {Object} parseOptions - Additional options for parsing
+   * @param {string} parseOptions.originalFilename - The user-facing filename when `filename` is a unique hotdir name
    * @returns {Promise<Object>} - The response from the collector API
    */
-  async parseDocument(filename = "") {
+  async parseDocument(filename = "", parseOptions = {}) {
     if (!filename) return false;
 
     const data = JSON.stringify({
       filename,
-      options: this.#attachOptions(),
+      options: {
+        ...this.#attachOptions(),
+        originalFilename: parseOptions.originalFilename || null,
+      },
     });
 
     return await fetch(`${this.endpoint}/parse`, {

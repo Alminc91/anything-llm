@@ -14,6 +14,7 @@ const {
   SELECTION_TIE_SPAN,
   SELECTION_TIE_LOGIT,
   SELECTION_FLOOR,
+  SELECTION_MAX_CATEGORY,
   classifyRow,
   selectContexts,
   selectionConfig,
@@ -39,12 +40,19 @@ const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 // Stellgröße der Variante „Person“ (8.2.1, eigene Tests in
 // contextSelectionPerson.test.js); ohne Anfrage ohne Wirkung
 const PERSON = 1.5;
+// Stellgrößen der Infoplätze (KIE-606, eigene Tests in infoSlots.test.js)
+const INFO = { infoSlots: 2, infoMinScore: 0.02 };
 const STANDARD = {
   span: SPAN,
   logitSpan: LOGIT,
   floor: FLOOR,
   personLogit: PERSON,
+  maxCategory: 1,
+  ...INFO,
 };
+// Die Tests der Stufenregel laufen ohne Kategorieregel (KIE-619, eigener
+// Block am Ende); mit dem Wert 0 gilt genau der Stand davor
+const OHNE_KATEGORIE = { maxCategory: 0 };
 
 const kurs = (id, score, start, bookable = true) => ({
   id,
@@ -64,7 +72,18 @@ const info = (id, score) => ({
 });
 const ids = (rows) => rows.map((r) => r.id);
 const run = (candidates, topN = 4, settings, today = TODAY) =>
-  selectContexts(candidates, { topN, today, settings });
+  selectContexts(candidates, {
+    topN,
+    today,
+    settings: { ...OHNE_KATEGORIE, ...settings },
+  });
+// mulberry32: 32-Bit-Ganzzahlarithmetik (Math.imul), Periode 2^32
+const mulberry32 = (seed) => () => {
+  let t = (seed = (seed + 0x6d2b79f5) | 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
 const byScoreDesc = (rows) =>
   [...rows].sort((a, b) => b.rerank_score - a.rerank_score);
 
@@ -210,6 +229,8 @@ describe("Konstanten und Konfiguration", () => {
       logitSpan: 1,
       floor: 0.3,
       personLogit: 1.5,
+      maxCategory: 1,
+      ...INFO,
     });
   });
 
@@ -229,7 +250,14 @@ describe("Konstanten und Konfiguration", () => {
         COURSE_SELECTION_TIE_SPAN: "0.05",
         COURSE_SELECTION_FLOOR: "0.5",
       })
-    ).toEqual({ span: 0.05, logitSpan: 1, floor: 0.5, personLogit: 1.5 });
+    ).toEqual({
+      span: 0.05,
+      logitSpan: 1,
+      floor: 0.5,
+      personLogit: 1.5,
+      maxCategory: 1,
+      ...INFO,
+    });
     // Spanne 0 ist der Rückweg auf exakten Gleichstand (Entscheidung D1)
     expect(selectionConfig({ COURSE_SELECTION_TIE_SPAN: "0" }).span).toBe(0);
     expect(selectionConfig({ COURSE_SELECTION_TIE_SPAN: " 0.01 " }).span).toBe(
@@ -720,13 +748,6 @@ describe("D7 (K-R1): innerhalb der Stufe Warteliste der früheste künftige Begi
 });
 
 describe("AK-2: Garantie über zufällige Pools", () => {
-  // mulberry32: 32-Bit-Ganzzahlarithmetik (Math.imul), Periode 2^32
-  const mulberry32 = (seed) => () => {
-    let t = (seed = (seed + 0x6d2b79f5) | 0);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
   const day = (offset) => {
     const d = new Date(`${TODAY}T12:00:00Z`);
     d.setUTCDate(d.getUTCDate() + offset);
@@ -1078,12 +1099,17 @@ describe("K-R9 (D10): gleich relevant auch auf der Log-Odds-Skala", () => {
   });
 
   test("Rückweg ohne Neubau: COURSE_SELECTION_TIE_LOGIT=100 ergibt den Stand vor K-R9", () => {
-    const settings = selectionConfig({ COURSE_SELECTION_TIE_LOGIT: "100" });
+    const settings = selectionConfig({
+      COURSE_SELECTION_TIE_LOGIT: "100",
+      COURSE_SELECTION_MAX_CATEGORY: "0",
+    });
     expect(settings).toEqual({
       span: 0.02,
       logitSpan: 100,
       floor: 0.3,
       personLogit: 1.5,
+      maxCategory: 0,
+      ...INFO,
     });
     const yoga = pick(YOGA, settings);
     expect(ids(yoga.out.selected)).toEqual(YOGA_ALT);
@@ -1734,6 +1760,26 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
       .map((l) => JSON.parse(l));
 
   const POOL = 12;
+  // Dieselbe Liste mit der Kategorieregel im Standard (KIE-619), Ersatz auch
+  // hinter dem Pool: gleiche Anzahl, und die Kurse der Stufenregel stehen
+  // unverändert vor den Ersatzkursen
+  let replaced = 0;
+  const checkCategoryCap = (entry, rows, ohne) => {
+    const mit = selectContexts(rows, {
+      topN: 4,
+      today: TODAY,
+      settings: { maxCategory: 1 },
+      reserve: toRows(entry.kandidaten).slice(POOL),
+    });
+    const courses = (out) =>
+      ids(out.selected.filter((r) => parseIsoDay(r.start_date) !== null));
+    expect(mit.selected).toHaveLength(ohne.selected.length);
+    expect(courses(mit).slice(0, courses(ohne).length)).toEqual(courses(ohne));
+    replaced += mit.categoryCap.replaced;
+  };
+  beforeEach(() => {
+    replaced = 0;
+  });
   const replay = (file) => {
     const stats = {
       lists: 0,
@@ -1750,7 +1796,8 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
       stats.lists += 1;
       // Produktionspool: der Reranker liefert topK = max(topN, 12) Zeilen.
       const rows = toRows(entry.kandidaten).slice(0, POOL);
-      const out = selectContexts(rows, { topN: 4, today: TODAY });
+      const out = run(rows);
+      checkCategoryCap(entry, rows, out);
       const cls = rows.map((r) => classifyRow(r, TODAY));
       if (!cls.some((c) => c.score !== null)) {
         // degradierte Liste (Parallel-Lauf ohne Scores) → identisch
@@ -1800,6 +1847,7 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
     expect(stats.valid).toBe(40);
     expect(stats.nextFirst).toBe(stats.withNext);
     expect(stats.withNext).toBeGreaterThan(0);
+    expect(replaced).toBeGreaterThan(0);
     console.info(`replay-intern: ${summary(stats)}`);
   });
 
@@ -1808,6 +1856,551 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
     expect(stats.lists).toBe(40);
     expect(stats.valid).toBe(17);
     expect(stats.nextFirst).toBe(stats.withNext);
+    expect(replaced).toBeGreaterThan(0);
     console.info(`replay-intern-degradiert: ${summary(stats)}`);
+  });
+});
+
+describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
+  // Kursübersicht nach der Namensregel (COURSE_OVERVIEW_TITLE)
+  const kat = (id, score) => ({
+    id,
+    title: `vhs_${id}_kategorie.html`,
+    text: `Übersicht ${id}`,
+    rerank_score: score,
+    start_date: null,
+    bookable: null,
+  });
+  const wissen = (id, score) => ({
+    ...info(id, score),
+    title: `bamf_${id}.txt`,
+  });
+  // Lehrkräfte-Seite (D3): keine Kategorieseite, aber auch nie Ersatz
+  const profil = (id, score) => ({
+    ...info(id, score),
+    title: `vhs_dozenten_${id}.html`,
+  });
+  const CAP = (max) => ({ ...STANDARD, maxCategory: max });
+  const pairs = (swaps) => swaps.map((s) => [s.row.id, s.reason]);
+
+  // Schwierige Frage: nur 1 Kurs ≥ Boden, also keine Kursfrage (Regel 3
+  // greift nicht), ohne die Kategorieregel 3 Kategorieseiten unter 4 Quellen
+  const SCHWER = () => [
+    kat("k1", 0.6),
+    kat("k2", 0.5),
+    kat("k3", 0.45),
+    kurs("K1", 0.4, "2026-11-01"),
+    kat("k4", 0.35),
+    kurs("K2", 0.25, "2026-11-02"),
+    kurs("K3", 0.2, "2026-11-03"),
+    kurs("K4", 0.15, "2026-11-04"),
+    info("kontakt", 0.1),
+  ];
+
+  describe("Stellgröße COURSE_SELECTION_MAX_CATEGORY (AK-1, AK-2)", () => {
+    const read = (raw) =>
+      selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: raw }).maxCategory;
+
+    test("Standard 1, leer gilt als nicht gesetzt; gültig ist jede ganze Zahl ab 0", () => {
+      expect(SELECTION_MAX_CATEGORY).toBe(1);
+      expect(selectionConfig({}).maxCategory).toBe(1);
+      expect([read(""), read("  "), read("1")]).toEqual([1, 1, 1]);
+      expect([read("0"), read(" 2 "), read("12")]).toEqual([0, 2, 12]);
+    });
+
+    test("ungültig: Standard 1 und einmal ein Hinweis im Log", () => {
+      jest.isolateModules(() => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const fresh = require(MODULE);
+          for (const bad of ["-1", "1.5", "0,5", "aus", "NaN", "Infinity"])
+            expect(
+              fresh.selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: bad })
+            ).toEqual(STANDARD);
+          expect(warn).toHaveBeenCalledTimes(1);
+          expect(warn.mock.calls[0][0]).toBe(
+            '[Auswahlstufe] COURSE_SELECTION_MAX_CATEGORY="-1" ist ungültig (erwartet ist eine ganze Zahl ab 0), es gilt der Standard 1.'
+          );
+        } finally {
+          warn.mockRestore();
+        }
+      });
+    });
+
+    test("fehlende oder ungültige settings.maxCategory → Standard 1", () => {
+      const standard = run(SCHWER(), 4, STANDARD);
+      for (const settings of [
+        undefined,
+        {},
+        { maxCategory: -1 },
+        { maxCategory: 1.5 },
+        { maxCategory: "0" },
+        { maxCategory: null },
+      ])
+        expect(
+          selectContexts(SCHWER(), { topN: 4, today: TODAY, settings })
+        ).toEqual(standard);
+    });
+
+    test("0: Regel aus, Kategorieseiten bleiben, kein Feld categoryCap", () => {
+      const out = run(SCHWER(), 4, CAP(0));
+      expect(ids(out.selected)).toEqual(["k1", "k2", "k3", "K1"]);
+      expect(out).not.toHaveProperty("categoryCap");
+      expect(out.changed).toBe(false);
+      expect(out.rule).toBe("stufe-span0.02-logit1-floor0.3-deckel1-person1.5");
+    });
+
+    test("Regelname nennt die Grenze, wenn die Regel an ist", () => {
+      expect(run(SCHWER(), 4, CAP(1)).rule).toBe(
+        "stufe-span0.02-logit1-floor0.3-deckel1-person1.5-kategorie1"
+      );
+    });
+  });
+
+  test("AK-3: auf 3000 Zufallspools gleich viele Dokumente, Ersatz nur zulässig, Kategorieseite nur ohne Ersatz", () => {
+    const random = mulberry32(619);
+    const pick = (list) => list[Math.floor(random() * list.length)];
+    const isKat = (r) => /_kategorie/.test(r.title);
+    const isErsatz = (r) => !isKat(r) && !/^bamf_|_dozenten_/.test(r.title);
+    let replaced = 0;
+    let kept = 0;
+    for (let t = 0; t < 3000; t++) {
+      const rows = byScoreDesc(
+        Array.from({ length: Math.floor(random() * 20) }, (_, i) => {
+          const score = random() ** 2;
+          const start = `2026-1${pick([0, 1, 2])}-1${pick([0, 5, 9])}`;
+          return pick([
+            () => kat(`k${i}`, score),
+            () => kat(`k${i}`, score),
+            () => kurs(`K${i}`, score, start, random() > 0.2),
+            () => info(`i${i}`, score),
+            () => wissen(`w${i}`, score),
+            () => profil(`p${i}`, score),
+          ])();
+        })
+      );
+      if (t % 10 === 0) rows.forEach((r) => delete r.rerank_score);
+      const pool = rows.slice(0, 12);
+      const reserve = rows.slice(12);
+      const topN = pick([1, 4, 6]);
+      const max = pick([1, 1, 2]);
+      const call = (maxCategory) =>
+        selectContexts(pool, {
+          topN,
+          today: TODAY,
+          settings: CAP(maxCategory),
+          reserve,
+        });
+      const aus = call(0);
+      const an = call(max);
+      expect(an.selected).toHaveLength(aus.selected.length);
+      expect(new Set(an.selected).size).toBe(an.selected.length);
+      expect(an.selected).toEqual(an.rerankRanks.map((i) => rows[i]));
+      const added = an.selected.filter((r) => !aus.selected.includes(r));
+      const gone = aus.selected.filter((r) => !an.selected.includes(r));
+      expect(added.every(isErsatz)).toBe(true);
+      expect(gone.every(isKat)).toBe(true);
+      expect(an.categoryCap.replaced).toBe(added.length);
+      // überzählige Kategorieseiten nur, wenn kein Ersatz mehr da ist
+      const over = Math.max(0, an.selected.filter(isKat).length - max);
+      expect(an.categoryCap.kept).toBe(over);
+      if (over > 0)
+        expect(
+          rows.filter((r) => isErsatz(r) && !an.selected.includes(r))
+        ).toEqual([]);
+      replaced += added.length;
+      kept += over;
+    }
+    // beide Fälle kommen vor
+    expect(replaced).toBeGreaterThan(500);
+    expect(kept).toBeGreaterThan(100);
+  });
+
+  describe("höchstens 1 (Standard)", () => {
+    test("0 Kurse (few_courses): Ersatz durch echte Infoseiten nach Rang", () => {
+      const c = [
+        kat("a", 0.9),
+        info("kontakt", 0.85),
+        kat("b", 0.8),
+        kat("c", 0.7),
+        kat("d", 0.6),
+        info("agb", 0.5),
+        info("anmeldung", 0.4),
+      ];
+      const out = run(c, 4, CAP(1));
+      expect(out.reason).toBe("few_courses");
+      expect(ids(out.selected)).toEqual(["a", "kontakt", "agb", "anmeldung"]);
+      expect(out.rerankRanks).toEqual([0, 1, 5, 6]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+      expect(out.changed).toBe(true);
+      expect(out.reordered).toBe(false);
+      // die rangniedrigsten Kategorieseiten gehen
+      expect(pairs(out.swappedOut)).toEqual([
+        ["b", "kategorie"],
+        ["c", "kategorie"],
+      ]);
+      expect(pairs(out.swappedIn)).toEqual([
+        ["agb", "kategorie"],
+        ["anmeldung", "kategorie"],
+      ]);
+    });
+
+    test("1 Kurs (few_courses): eigener Wissenstext ist kein Ersatz", () => {
+      const c = [
+        kat("a", 0.95),
+        kat("b", 0.9),
+        kurs("K1", 0.85, "2026-11-01"),
+        kat("c", 0.8),
+        kat("d", 0.75),
+        wissen("integration", 0.7),
+        info("kontakt", 0.6),
+        info("anmeldung", 0.55),
+      ];
+      const out = run(c, 4, CAP(1));
+      expect(out.reason).toBe("few_courses");
+      expect(ids(out.selected)).toEqual(["a", "K1", "kontakt", "anmeldung"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+    });
+
+    test("viele Kurse, keine Kursfrage: nächstbeste Kurse ersetzen, auch unter dem Boden", () => {
+      const out = run(SCHWER(), 4, CAP(1));
+      expect(out.active).toBe(true);
+      expect(out.courseQuery).toBe(false);
+      expect(ids(out.selected)).toEqual(["k1", "K1", "K2", "K3"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+      expect(pairs(out.swappedOut)).toEqual([
+        ["k2", "kategorie"],
+        ["k3", "kategorie"],
+      ]);
+      expect(pairs(out.swappedIn)).toEqual([
+        ["K2", "kategorie"],
+        ["K3", "kategorie"],
+      ]);
+      expect(out.swappedIn.map((s) => s.kind)).toEqual(["kurs", "kurs"]);
+    });
+
+    test("viele Kurse, Kursfrage: Regel 3 lässt schon nur 1 Nicht-Kurs zu, nichts zu tun", () => {
+      const c = [
+        kurs("K1", 0.98, "2026-11-01"),
+        kurs("K2", 0.96, "2026-11-01"),
+        kat("u1", 0.96),
+        kat("u2", 0.95),
+        kurs("K3", 0.94, "2026-11-01"),
+        kurs("K4", 0.93, "2026-11-01"),
+      ];
+      const aus = run(c);
+      const an = run(c, 4, CAP(1));
+      expect(ids(an.selected)).toEqual(ids(aus.selected));
+      expect(ids(an.selected)).toEqual(["K1", "K2", "u1", "K3"]);
+      expect(an.swappedIn).toEqual(aus.swappedIn);
+      expect(an.swappedOut).toEqual(aus.swappedOut);
+      expect(an.categoryCap).toEqual({ max: 1, replaced: 0, kept: 0 });
+    });
+
+    test("Kursplätze bleiben in der Folge der Stufenregel, Ersatzkurse danach", () => {
+      // K1 und K2 gleich relevant, K2 beginnt früher und steht vorn
+      const c = [
+        kat("a", 0.9),
+        kat("b", 0.85),
+        kurs("K1", 0.8, "2026-12-01"),
+        kurs("K2", 0.795, "2026-10-20"),
+        kat("c", 0.29),
+        kurs("K3", 0.2, "2026-10-09"),
+      ];
+      const out = run(c, 4, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "K2", "K1", "K3"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 1, kept: 0 });
+    });
+  });
+
+  describe("Lehrkräfte-Seiten (D3, D4)", () => {
+    const NICHTS = { max: 1, replaced: 0, kept: 0 };
+
+    test("mehrere Dozentenprofile bleiben stehen", () => {
+      const c = [
+        profil("a", 0.94),
+        profil("b", 0.93),
+        profil("c", 0.92),
+        kurs("K1", 0.5, "2026-11-01"),
+        info("agb", 0.001),
+        info("anfahrt", 0.0008),
+      ];
+      const out = run(c, 4, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "b", "c", "K1"]);
+      expect(out.categoryCap).toEqual(NICHTS);
+      // auch bei aktiver Stufe und für jede Schreibweise des Musters
+      const titles = ["lehrkraefte.html", "vhs_Dozentin_x.html", "kursleitung"];
+      const aktiv = [
+        ...titles.map((title, i) => ({ ...profil(`p${i}`, 0.9), title })),
+        kurs("K1", 0.5, "2026-11-01"),
+        kurs("K2", 0.2, "2026-11-02"),
+        info("agb", 0.1),
+      ];
+      expect(ids(run(aktiv, 4, CAP(1)).selected)).toEqual([
+        "p0",
+        "p1",
+        "p2",
+        "K1",
+      ]);
+    });
+
+    test("ein Profil ist nie Ersatz", () => {
+      const c = [
+        kat("a", 0.9),
+        kat("b", 0.8),
+        profil("p", 0.7),
+        info("kontakt", 0.1),
+      ];
+      expect(ids(run(c, 2, CAP(1)).selected)).toEqual(["a", "kontakt"]);
+      const ohne = run(c.slice(0, 3), 2, CAP(1));
+      expect(ids(ohne.selected)).toEqual(["a", "b"]);
+      expect(ohne.categoryCap).toEqual({ max: 1, replaced: 0, kept: 1 });
+    });
+
+    test("Übersichten und Profile: nur die überzähligen Übersichten weichen", () => {
+      const c = [
+        profil("p1", 0.95),
+        kat("a", 0.9),
+        profil("p2", 0.85),
+        kat("b", 0.8),
+        kat("c", 0.7),
+        profil("p3", 0.6),
+        info("kontakt", 0.5),
+        kurs("K1", 0.4, "2026-11-01"),
+      ];
+      const out = run(c, 5, CAP(1));
+      expect(ids(out.selected)).toEqual(["p1", "a", "p2", "kontakt", "K1"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+    });
+
+    test.each([
+      ["vhs_programm_kw_dozenten_beispiel-anna_26_.html", false],
+      ["vhs_programm_kw_bereich_dozenten_dsnr_1_kathauptalt_2_.html", false],
+      ["vhs_kurse_lehrkraefte.html", false],
+      ["vhs_lehrkraefte-train-the-trainer_kategorie_12.html", true],
+      ["vhs_kurse_Kategorie_Fortbildung+fuer+Kursleitende_3.html", true],
+    ])(
+      "Lehrkräfte-Muster im Titel: Kursübersicht nur mit „kategorie“ (%s: %s)",
+      (title, overview) => {
+        const seite = { ...profil("p", 0.8), title };
+        const c = [kat("a", 0.9), seite, info("kontakt", 0.1)];
+        expect(ids(run(c, 2, CAP(1)).selected)).toEqual([
+          "a",
+          overview ? "kontakt" : "p",
+        ]);
+        // in beiden Fällen nie Ersatz
+        const ersatz = [kat("a", 0.9), kat("b", 0.85), seite];
+        expect(ids(run(ersatz, 2, CAP(1)).selected)).toEqual(["a", "b"]);
+      }
+    );
+  });
+
+  describe("Ersatz nach Rang", () => {
+    const pool = (kontaktScore) => [
+      kat("a", 0.9),
+      kat("b", 0.8),
+      kurs("K1", 0.7, "2026-11-01"),
+      kurs("K2", 0.29, "2026-11-02"),
+      info("kontakt", kontaktScore),
+      kurs("K3", 0.27, "2026-11-03"),
+    ];
+
+    test("Infoseite vor dem nächsten Kurs: die Infoseite kommt", () => {
+      const out = run(byScoreDesc(pool(0.28)), 4, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "K1", "K2", "kontakt"]);
+    });
+
+    test("Kurs vor der nächsten Infoseite: der Kurs kommt", () => {
+      const out = run(byScoreDesc(pool(0.26)), 4, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "K1", "K2", "K3"]);
+    });
+  });
+
+  describe("kein Ersatz vorhanden: keine Verkleinerung", () => {
+    test("nur Kategorieseiten: alle bleiben", () => {
+      const c = [
+        kat("a", 0.9),
+        kat("b", 0.8),
+        kat("c", 0.7),
+        kat("d", 0.6),
+        kat("e", 0.5),
+      ];
+      const out = run(c, 4, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "b", "c", "d"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 0, kept: 3 });
+      expect(out.changed).toBe(false);
+      expect(out.swappedIn).toEqual([]);
+    });
+
+    test("zu wenig Ersatz: so viel wie möglich, Rest bleibt", () => {
+      const c = [
+        kat("a", 0.9),
+        kat("b", 0.8),
+        kat("c", 0.7),
+        kat("d", 0.6),
+        info("x", 0.5),
+      ];
+      const out = run(c, 4, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "b", "c", "x"]);
+      expect(out.selected).toHaveLength(4);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 1, kept: 2 });
+    });
+
+    test("kaputte Zeilen sind kein Ersatz", () => {
+      const c = [kat("a", 0.9), kat("b", 0.8), null, "string", kat("c", 0.7)];
+      const out = run(c, 2, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "b"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 0, kept: 1 });
+    });
+  });
+
+  describe("auch ohne aktive Stufe", () => {
+    const c = () => [
+      { ...kat("a"), rerank_score: undefined },
+      { ...kat("b"), rerank_score: undefined },
+      kurs("k1", undefined, "2026-11-01"),
+      { ...kat("c"), rerank_score: undefined },
+      { ...info("kontakt"), rerank_score: undefined },
+    ];
+
+    test("degradiert (ohne Scores): Ersatz nach Kandidatenreihenfolge", () => {
+      const out = run(c(), 4, CAP(1));
+      expect(out.reason).toBe("degraded");
+      expect(ids(out.selected)).toEqual(["a", "b", "k1", "kontakt"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 1, kept: 1 });
+    });
+
+    test("ohne gültiges Heute (no_today)", () => {
+      const pool = [
+        kat("a", 0.9),
+        kat("b", 0.8),
+        kurs("k1", 0.7, "2026-11-01"),
+        info("x", 0.6),
+      ];
+      const out = selectContexts(pool, {
+        topN: 2,
+        today: "gestern",
+        settings: CAP(1),
+      });
+      expect(out.reason).toBe("no_today");
+      expect(ids(out.selected)).toEqual(["a", "k1"]);
+    });
+
+    test("leerer Pool bleibt leer", () => {
+      expect(run([], 4, CAP(1)).selected).toEqual([]);
+    });
+  });
+
+  describe("Reserve: Ersatz hinter dem Pool der Auswahlstufe", () => {
+    test("Rückfall: Ersatz erst aus dem Pool, dann aus der Reserve", () => {
+      const list = [
+        kat("a", 0.9),
+        kat("b", 0.8),
+        kat("c", 0.7),
+        kat("d", 0.6),
+        kat("e", 0.5),
+      ];
+      const reserve = [
+        wissen("integration", 0.45),
+        info("x", 0.4),
+        kurs("K", 0.3, "2026-11-01"),
+        info("y", 0.2),
+      ];
+      const out = selectContexts(list, {
+        topN: 4,
+        today: TODAY,
+        settings: CAP(1),
+        reserve,
+      });
+      expect(out.reason).toBe("few_courses");
+      // Wissenstext übersprungen, die 3 übrigen Reserve-Treffer ersetzen
+      expect(ids(out.selected)).toEqual(["a", "x", "K", "y"]);
+      expect(out.rerankRanks).toEqual([0, 6, 7, 8]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 3, kept: 0 });
+      expect(out.swappedIn.map((s) => s.rerankRank)).toEqual([6, 7, 8]);
+    });
+
+    test("aktive Stufe: Ersatzkurs aus dem Pool vor Infoseite aus der Reserve", () => {
+      const list = [
+        kat("k1", 0.9),
+        kat("k2", 0.85),
+        kurs("K1", 0.8, "2026-11-01"),
+        kat("k3", 0.75),
+        kurs("K2", 0.2, "2026-11-02"),
+        kat("k4", 0.1),
+      ];
+      const reserve = [info("x", 0.05), kurs("K3", 0.04, "2026-11-03")];
+      const out = selectContexts(list, {
+        topN: 4,
+        today: TODAY,
+        settings: CAP(1),
+        reserve,
+      });
+      expect(out.active).toBe(true);
+      expect(ids(out.selected)).toEqual(["k1", "K1", "K2", "x"]);
+      expect(out.rerankRanks).toEqual([0, 2, 4, 6]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+    });
+
+    test("Regel aus: Reserve ohne jede Wirkung", () => {
+      const list = SCHWER();
+      const reserve = [info("x", 0.05), kurs("K9", 0.04, "2026-11-03")];
+      const settings = CAP(0);
+      expect(
+        selectContexts(list, { topN: 4, today: TODAY, settings, reserve })
+      ).toEqual(run(list, 4, settings));
+    });
+  });
+
+  describe("n = 6 (topN des Workspace)", () => {
+    const c = () => [
+      kat("k1", 0.9),
+      kat("k2", 0.88),
+      kat("k3", 0.86),
+      kurs("K1", 0.85, "2026-11-01"),
+      kat("k4", 0.84),
+      kat("k5", 0.83),
+      info("kontakt", 0.5),
+      kurs("K2", 0.4, "2026-11-02"),
+      info("agb", 0.3),
+      kurs("K3", 0.2, "2026-11-03"),
+      kurs("K4", 0.1, "2026-11-04"),
+    ];
+
+    test("Regel aus: 5 Kategorieseiten unter 6 Quellen", () => {
+      expect(ids(run(c(), 6).selected)).toEqual([
+        "k1",
+        "k2",
+        "k3",
+        "K1",
+        "k4",
+        "k5",
+      ]);
+    });
+
+    test("höchstens 1: 6 Quellen, davon 1 Kategorieseite", () => {
+      const out = run(c(), 6, CAP(1));
+      expect(ids(out.selected)).toEqual([
+        "k1",
+        "K1",
+        "kontakt",
+        "K2",
+        "agb",
+        "K3",
+      ]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 4, kept: 0 });
+    });
+
+    test("höchstens 2: die zwei besten Kategorieseiten bleiben", () => {
+      const out = run(c(), 6, CAP(2));
+      expect(ids(out.selected)).toEqual([
+        "k1",
+        "k2",
+        "K1",
+        "kontakt",
+        "K2",
+        "agb",
+      ]);
+    });
   });
 });

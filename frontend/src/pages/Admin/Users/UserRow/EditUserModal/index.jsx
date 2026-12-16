@@ -4,6 +4,7 @@ import Admin from "@/models/admin";
 import { MessageLimitInput, RoleHintDisplay } from "../..";
 import { AUTH_USER } from "@/utils/constants";
 import { useTranslation } from "react-i18next";
+import PasswordInput from "@/components/lib/PasswordInput";
 import {
   USERNAME_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
@@ -111,12 +112,11 @@ export default function EditUserModal({ currentUser, user, closeModal }) {
                 >
                   New Password
                 </label>
-                <input
+                <PasswordInput
                   name="password"
-                  type="text"
                   className="border-none bg-theme-settings-input-bg w-full text-white placeholder:text-theme-settings-input-placeholder text-sm rounded-lg focus:outline-primary-button active:outline-primary-button outline-none block w-full p-2.5"
                   placeholder={`${user.username}'s new password`}
-                  autoComplete="off"
+                  autoComplete="new-password"
                   minLength={8}
                 />
                 <p className="mt-2 text-xs text-white/60">
@@ -130,12 +130,11 @@ export default function EditUserModal({ currentUser, user, closeModal }) {
                 >
                   Confirm Password
                 </label>
-                <input
+                <PasswordInput
                   name="confirmPassword"
-                  type="text"
                   className="border-none bg-theme-settings-input-bg w-full text-white placeholder:text-theme-settings-input-placeholder text-sm rounded-lg focus:outline-primary-button active:outline-primary-button outline-none block w-full p-2.5"
                   placeholder="Confirm new password"
-                  autoComplete="off"
+                  autoComplete="new-password"
                   minLength={8}
                 />
                 {passwordMismatch && (

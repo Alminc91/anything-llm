@@ -59,7 +59,10 @@ const System = {
       .catch(() => false);
   },
   keys: async function () {
-    return await fetch(`${API_BASE}/setup-complete`)
+    // UP-01a F4: Ohne Token nennt der Server nur, was die Anmeldung braucht.
+    return await fetch(`${API_BASE}/setup-complete`, {
+      headers: baseHeaders(),
+    })
       .then((res) => {
         if (!res.ok) throw new Error("Could not find setup information.");
         return res.json();
@@ -100,11 +103,11 @@ const System = {
       method: "POST",
       body: JSON.stringify({ ...body }),
     })
-      .then((res) => {
-        if (!res.ok) throw new Error("Could not validate login.");
-        return res.json();
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (data) return data;
+        throw new Error("Could not validate login.");
       })
-      .then((res) => res)
       .catch((e) => {
         return { valid: false, message: e.message };
       });
@@ -828,9 +831,12 @@ const System = {
       : { version: null, lastFetched: 0 };
 
     if (!!version && Date.now() - lastFetched < 3_600_000) return version;
+    // UP-01a F3: Version, Modus und Plattenbelegung gibt der Server nur
+    // angemeldeten Nutzern; ohne Token antwortet er nur { online: true }.
     const newVersion = await fetch(`${API_BASE}/utils/metrics`, {
       method: "GET",
       cache: "no-cache",
+      headers: baseHeaders(),
     })
       .then((res) => {
         if (!res.ok) throw new Error("Could not fetch app version.");

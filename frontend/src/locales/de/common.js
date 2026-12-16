@@ -75,6 +75,7 @@ const TRANSLATIONS = {
       "Der Benutzername muss 2-32 Zeichen lang sein, mit einem Kleinbuchstaben beginnen und darf nur Kleinbuchstaben, Zahlen, Unterstriche, Bindestriche und Punkte enthalten.",
     "save-success": "Einstellungen erfolgreich gespeichert.",
     "save-error": "Fehler beim Speichern der Einstellungen.",
+    "hold-to-show-password": "Gedrückt halten, um das Passwort anzuzeigen",
   },
   toast: {
     "workspace-updated": "Workspace aktualisiert!",
@@ -627,7 +628,7 @@ const TRANSLATIONS = {
     "clear-chats": "Chats löschen",
     "confirm-clear":
       "Möchten Sie wirklich alle Chats löschen?\n\nDiese Aktion kann nicht rückgängig gemacht werden.",
-    "export-success": "Chats erfolgreich als {format} exportiert.",
+    "export-success": "Chats erfolgreich als {{format}} exportiert.",
     "export-failed": "Export der Chats fehlgeschlagen.",
     "cleared-all": "Alle Chats wurden gelöscht.",
     "previous-page": "Vorherige Seite",

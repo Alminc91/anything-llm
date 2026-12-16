@@ -16,7 +16,10 @@ const { handleAssetUpload, handlePfpUpload } = require("../utils/files/multer");
 const { v4 } = require("uuid");
 const { SystemSettings } = require("../models/systemSettings");
 const { User } = require("../models/user");
-const { validatedRequest } = require("../utils/middleware/validatedRequest");
+const {
+  validatedRequest,
+  passesValidatedRequest,
+} = require("../utils/middleware/validatedRequest");
 const fs = require("fs");
 const path = require("path");
 const {
@@ -53,6 +56,7 @@ const {
 const { SlashCommandPresets } = require("../models/slashCommandsPresets");
 const { EncryptionManager } = require("../utils/EncryptionManager");
 const { BrowserExtensionApiKey } = require("../models/browserExtensionApiKey");
+const { MobileDevice } = require("../models/mobileDevice");
 const {
   chatHistoryViewable,
 } = require("../utils/middleware/chatHistoryViewable");
@@ -63,6 +67,23 @@ const {
 const { TemporaryAuthToken } = require("../models/temporaryAuthToken");
 const { SystemPromptVariables } = require("../models/systemPromptVariables");
 const { VALID_COMMANDS } = require("../utils/chats");
+const { dummyHashCompare } = require("../utils/helpers/dummyHashCompare");
+
+/**
+ * UP-01a F4: Felder von GET /setup-complete, die ohne Anmeldung bleiben.
+ * MultiUserMode und RequiresAuth: PrivateRoute und Passwortabfrage;
+ * SimpleSSO*: Anmeldeseite (useSimpleSSO); DisableViewChatHistory: die
+ * Oberfläche speichert den Wert einen Tag zwischen (canViewChatHistory) und
+ * darf ihn auch bei abgelaufener Sitzung nicht falsch merken.
+ */
+const SETTINGS_BEFORE_LOGIN = [
+  "RequiresAuth",
+  "MultiUserMode",
+  "SimpleSSOEnabled",
+  "SimpleSSONoLogin",
+  "SimpleSSONoLoginRedirect",
+  "DisableViewChatHistory",
+];
 
 function systemEndpoints(app) {
   if (!app) return;
@@ -102,9 +123,19 @@ function systemEndpoints(app) {
     }
   });
 
-  app.get("/setup-complete", async (_, response) => {
+  app.get("/setup-complete", async (request, response) => {
     try {
       const results = await SystemSettings.currentSettings();
+      // UP-01a F4: Ohne Anmeldung nur, was Anmeldeseite und Passwortabfrage
+      // brauchen; keine Adressen, Speicherpfade oder Modellnamen. Angemeldete
+      // Nutzer bekommen alles wie bisher (die Oberfläche schickt ihr Token
+      // mit, System.keys).
+      if (!(await passesValidatedRequest(request))) {
+        const beforeLogin = {};
+        for (const key of SETTINGS_BEFORE_LOGIN)
+          beforeLogin[key] = results[key];
+        return response.status(200).json({ results: beforeLogin });
+      }
       response.status(200).json({ results });
     } catch (e) {
       console.error(e.message, e);
@@ -202,6 +233,8 @@ function systemEndpoints(app) {
         const existingUser = await User._get({ username: String(username) });
 
         if (!existingUser) {
+          // Compare anyway so an unknown username takes as long as a wrong password.
+          dummyHashCompare(password);
           await EventLogs.logEvent(
             "failed_login_invalid_username",
             {
@@ -210,7 +243,7 @@ function systemEndpoints(app) {
             },
             existingUser?.id
           );
-          response.status(200).json({
+          response.status(401).json({
             user: null,
             valid: false,
             token: null,
@@ -228,11 +261,11 @@ function systemEndpoints(app) {
             },
             existingUser?.id
           );
-          response.status(200).json({
+          response.status(401).json({
             user: null,
             valid: false,
             token: null,
-            message: "[002] Invalid login credentials.",
+            message: "[001] Invalid login credentials.",
           });
           return;
         }
@@ -246,7 +279,7 @@ function systemEndpoints(app) {
             },
             existingUser?.id
           );
-          response.status(200).json({
+          response.status(401).json({
             user: null,
             valid: false,
             token: null,
@@ -586,6 +619,16 @@ function systemEndpoints(app) {
           process.env.AUTH_TOKEN = "";
           process.env.JWT_SECRET = "";
         } else {
+          // An all-asterisk value is indistinguishable from the UI's masked
+          // placeholder, so updateENV would silently drop it while JWT_SECRET
+          // still rotates - reject it before mutating anything.
+          if (/^\*+$/.test(String(newPassword))) {
+            response.status(200).json({
+              success: false,
+              error: "Password cannot consist of only asterisks (*).",
+            });
+            return;
+          }
           error = await updateENV(
             {
               AuthToken: newPassword,
@@ -634,6 +677,7 @@ function systemEndpoints(app) {
           multi_user_mode: true,
         });
         await BrowserExtensionApiKey.migrateApiKeysToMultiUser(user.id);
+        await MobileDevice.migrateDevicesToMultiUser(user.id);
 
         await updateENV(
           {

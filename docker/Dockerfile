@@ -172,6 +172,7 @@ COPY --chown=anythingllm:anythingllm --from=frontend-build /app/frontend/dist /a
 ENV NODE_ENV=production
 ENV ANYTHING_LLM_RUNTIME=docker
 ENV DEPLOYMENT_VERSION=1.11.0
+ENV TZ=Europe/Berlin
 
 # Install gosu for entrypoint privilege dropping
 USER root

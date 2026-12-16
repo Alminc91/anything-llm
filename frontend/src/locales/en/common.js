@@ -75,6 +75,7 @@ const TRANSLATIONS = {
     "save-success": "Settings saved successfully.",
     "save-error": "Failed to save settings.",
     back: "Back",
+    "hold-to-show-password": "Hold to show password",
   },
   toast: {
     "workspace-updated": "Workspace updated!",
@@ -626,7 +627,7 @@ const TRANSLATIONS = {
     "clear-chats": "Clear Chats",
     "confirm-clear":
       "Are you sure you want to clear all chats?\n\nThis action cannot be undone.",
-    "export-success": "Chats successfully exported as {format}.",
+    "export-success": "Chats successfully exported as {{format}}.",
     "export-failed": "Failed to export chats.",
     "cleared-all": "All chats have been cleared.",
     "previous-page": "Previous Page",

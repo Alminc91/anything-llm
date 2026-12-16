@@ -32,6 +32,7 @@ import Tooltip from "./CustomTooltip.jsx";
 import { safeJsonParse } from "@/utils/request.js";
 import renderMarkdown from "@/utils/chat/markdown.js";
 import { WorkspaceProfileImage } from "../PromptReply/index.jsx";
+import DOMPurify from "dompurify";
 import { memo, useCallback, useState } from "react";
 import { saveAs } from "file-saver";
 import { useGenerateImage } from "recharts-to-png";
@@ -397,7 +398,7 @@ export function Chartable({ props, workspace }) {
               <span
                 className={`flex flex-col gap-y-1 mt-2`}
                 dangerouslySetInnerHTML={{
-                  __html: renderMarkdown(content.caption),
+                  __html: DOMPurify.sanitize(renderMarkdown(content.caption)),
                 }}
               />
             </div>
@@ -418,7 +419,7 @@ export function Chartable({ props, workspace }) {
           <span
             className={`flex flex-col gap-y-1 mt-2`}
             dangerouslySetInnerHTML={{
-              __html: renderMarkdown(content.caption),
+              __html: DOMPurify.sanitize(renderMarkdown(content.caption)),
             }}
           />
         </div>

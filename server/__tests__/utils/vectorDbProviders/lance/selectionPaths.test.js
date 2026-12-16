@@ -83,6 +83,25 @@ const SCORES = {
   kn2: 1.0,
   kn3: 1.0,
   kn4: 1.0,
+  // Tabelle sel_kat (Kategorieregel, KIE-619): 1 Kurs, 3 Kategorieseiten
+  ka1: 0.99,
+  ka2: 0.98,
+  ka3: 0.97,
+  kk1: 0.9,
+  ki1: 0.5,
+  ki2: 0.4,
+  // Tabelle sel_kat_res: 12 Kategorieseiten füllen den Pool (topK 12)
+  ...Object.fromEntries(
+    Array.from({ length: 12 }, (_, i) => [`rc${i}`, 0.99 - i * 0.01])
+  ),
+  rk1: 0.3,
+  ri1: 0.2,
+  ri2: 0.1,
+  // Tabelle sel_kat_filter: Ersatz hinter dem Pool, nur „rgut“ ist zulässig
+  rfern: 0.5,
+  rpin: 0.4,
+  rbamf: 0.35,
+  rgut: 0.3,
 };
 const COURSES = [
   ["k1", 88],
@@ -315,20 +334,20 @@ beforeEach(() => {
 
 const MODES = ["rerank", "hybrid_rerank"];
 
-describe("Byte-gleich zu heute (Snapshots aus origin/master)", () => {
-  // Die Snapshots enthalten Termine relativ zu heute — für den Vergleich
-  // werden sie auf Tagesabstände normalisiert.
-  const normalize = (result) =>
-    JSON.parse(
-      JSON.stringify(result).replace(/\d{4}-\d{2}-\d{2}/g, (d) => {
-        const diff = Math.round(
-          (Date.parse(`${d}T00:00:00Z`) - Date.parse(`${TODAY}T00:00:00Z`)) /
-            86400000
-        );
-        return `heute${diff >= 0 ? "+" : ""}${diff}`;
-      })
-    );
+// Die Snapshots enthalten Termine relativ zu heute — für den Vergleich
+// werden sie auf Tagesabstände normalisiert.
+const normalize = (result) =>
+  JSON.parse(
+    JSON.stringify(result).replace(/\d{4}-\d{2}-\d{2}/g, (d) => {
+      const diff = Math.round(
+        (Date.parse(`${d}T00:00:00Z`) - Date.parse(`${TODAY}T00:00:00Z`)) /
+          86400000
+      );
+      return `heute${diff >= 0 ? "+" : ""}${diff}`;
+    })
+  );
 
+describe("Byte-gleich zu heute (Snapshots aus origin/master)", () => {
   for (const mode of MODES) {
     test(`schalter-aus (${mode})`, async () => {
       settings = { course_selection: "off" };
@@ -606,7 +625,7 @@ describe("Search-Trace: trace.selection (AK-8)", () => {
         courseQuery: true,
         changed: true,
         reordered: true,
-        rule: "stufe-span0.02-logit1-floor0.3-deckel1-person1.5",
+        rule: "stufe-span0.02-logit1-floor0.3-deckel1-person1.5-kategorie1",
         today: TODAY,
         poolTopK: 12,
       });
@@ -725,4 +744,254 @@ describe("Search-Trace: trace.selection (AK-8)", () => {
       ]);
     });
   }
+});
+
+describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
+  const page = (id, title, i, extra = {}) => ({
+    id,
+    title,
+    text: `Intensivkurs Französisch ${"Seite ".repeat(i + 1)}${id}`,
+    vector: vec(i),
+    published: PUBLISHED,
+    ...extra,
+  });
+  const course = (id, i) => ({
+    id,
+    title: `kurs-franzoesisch-${id}.txt`,
+    text: `Intensivkurs Französisch Termin ${id}`,
+    vector: vec(i),
+    published: PUBLISHED,
+    start_date: inDays(20),
+    end_date: inDays(20),
+    bookable: true,
+    start_minutes: 600,
+    price: 80,
+  });
+  const categoryPages = Array.from({ length: 12 }, (_, i) =>
+    page(`rc${i}`, `vhs_bereich${i}_kategorie.html`, i)
+  );
+  async function makePages(ns, pages, courses) {
+    const { client } = await lance.connect();
+    await client.dropTable(ns).catch(() => {});
+    await lance.updateOrCreateCollection(client, pages, ns);
+    await lance.updateOrCreateCollection(client, courses, ns);
+  }
+
+  const RES_PIN = `title:vhs_gepinnt.html-timestamp:${PUBLISHED}`;
+  beforeAll(async () => {
+    // 1 Kurs → Rückfall few_courses; ohne Regel 3 Kategorieseiten unter 4
+    await makePages(
+      "sel_kat",
+      [
+        page("ka1", "vhs_sprachen_kategorie.html", 0),
+        page("ka2", "vhs_kurse_franzoesisch.html", 1),
+        page("ka3", "kursprogramm_sprachen.html", 2),
+        page("ki1", "vhs_kontakt.html", 3),
+        page("ki2", "vhs_anmeldung.html", 4),
+      ],
+      [course("kk1", 5)]
+    );
+    // 12 Kategorieseiten vor 1 Kurs und 2 Infoseiten: im Pool der Stufe gibt
+    // es keinen Ersatz, nur in den weiteren Reranker-Treffern
+    await makePages(
+      "sel_kat_res",
+      [
+        ...categoryPages,
+        page("ri1", "vhs_kontakt.html", 12),
+        page("ri2", "vhs_anmeldung.html", 13),
+      ],
+      [course("rk1", 14)]
+    );
+    // Hinter 12 Kategorieseiten: eine Infoseite unter der Ähnlichkeitsschwelle
+    // (≈ 0,2 < 0,25), eine angeheftete, ein eigener Wissenstext und eine
+    // zulässige. Die übrigen Seiten liegen fast quer zum Suchvektor; es sind
+    // so viele, dass der Modus rerank (10 % der Einträge) 16 Treffer holt.
+    await makePages(
+      "sel_kat_filter",
+      [
+        ...categoryPages,
+        page("rpin", "vhs_gepinnt.html", 12),
+        page("rbamf", "bamf_wissensmodul.txt", 13),
+        page("rgut", "vhs_kontakt.html", 14),
+        page("rfern", "vhs_agb.html", 15, {
+          text: "ohne gemeinsame Wörter",
+          vector: [0.2, 1, 0, 0],
+        }),
+        ...Array.from({ length: 143 }, (_, i) =>
+          page(`quer${i}`, `vhs_quer${i}.html`, 0, {
+            text: `quer ${i}`,
+            vector: [0.05, 1, 0.001 * i, 0],
+          })
+        ),
+      ],
+      [{ ...course("rquer", 0), text: "quer", vector: [0.05, 0, 1, 0] }]
+    );
+  }, 60000);
+
+  const ENV = "COURSE_SELECTION_MAX_CATEGORY";
+  let log;
+  let traces;
+  beforeEach(() => {
+    delete process.env[ENV];
+    settings = { course_selection: "on", search_trace: "on" };
+    traces = [];
+    jest
+      .spyOn(SearchTrace, "writeTrace")
+      .mockImplementation((t) => traces.push(JSON.parse(JSON.stringify(t))));
+    log = jest.spyOn(console, "log").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    delete process.env[ENV];
+    SearchTrace.writeTrace.mockRestore();
+    log.mockRestore();
+  });
+  const capLines = () =>
+    log.mock.calls
+      .map((c) => String(c[0]))
+      .filter((m) => /Kategorieregel/.test(m));
+  const topKs = () => mockRerank.mock.calls.map((c) => c[2].topK);
+  // Suchspur ohne Zeitangaben
+  const TIMES = /"(ts|ms|totalMs)":("[^"]*"|\d+)/g;
+  const plainTrace = (trace) =>
+    normalize(JSON.parse(JSON.stringify(trace).replace(TIMES, '"$1":0')));
+  // Alles, was die Regel ändern könnte: Ergebnis, Reranker-Aufruf, Suchspur
+  const record = async (...args) => {
+    mockRerank.mockClear();
+    traces = [];
+    const result = await search(...args);
+    return {
+      result: normalize(result),
+      topK: topKs(),
+      trace: plainTrace(traces[0]),
+    };
+  };
+
+  describe("AK-2: 0 schaltet die Regel aus (Snapshots aus feat/infoplaetze 3524702e6)", () => {
+    const CASES = [
+      ["sel_kat", "rerank", {}],
+      ["sel_kat", "hybrid_rerank", {}],
+      ["sel_kat_res", "rerank", { topN: 6 }],
+      ["sel_kat_res", "hybrid_rerank", { topN: 6 }],
+      // gemeinsamer Lauf mit den Infoplätzen (topK 50)
+      ["sel_kat_res", "hybrid_rerank", { topN: 6, infoQuery: QUERY }],
+      ["sel_kurse", "rerank", {}],
+      ["sel_kurse", "hybrid_rerank", {}],
+    ];
+    test.each(CASES)("%s, %s, %j", async (ns, mode, extra) => {
+      process.env[ENV] = "0";
+      const recorded = await record(ns, mode, extra);
+      expect(recorded).toMatchSnapshot();
+      expect(recorded.topK).toEqual([extra.infoQuery ? 50 : 12]);
+      expect(recorded.trace.selection).not.toHaveProperty("categoryCap");
+      expect(capLines()).toEqual([]);
+    });
+  });
+
+  for (const mode of MODES) {
+    test(`AK-1: ohne Env höchstens 1 Kategorieseite, Logzeile mit Anzahl, Suchspur (${mode})`, async () => {
+      const result = await search("sel_kat", mode);
+      expect(ids(result)).toEqual(["ka1", "kk1", "ki1", "ki2"]);
+      expect(capLines()).toHaveLength(1);
+      expect(capLines()[0]).toMatch(
+        /sel_kat: Kategorieregel \(höchstens 1\): 2 Kategorieseiten ersetzt, 0 ohne Ersatz behalten/
+      );
+      const sel = traces[0].selection;
+      expect(sel.reason).toBe("few_courses");
+      expect(sel.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+      expect(sel.rule).toMatch(/-kategorie1$/);
+      expect(sel.swappedOut.map((s) => [s.id, s.reason])).toEqual([
+        ["ka2", "kategorie"],
+        ["ka3", "kategorie"],
+      ]);
+    });
+
+    test(`AK-1, AK-2: ohne Env, mit 1 und mit ungültigem Wert dasselbe, 2 lässt zwei zu (${mode})`, async () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const standard = await record("sel_kat_res", mode, { topN: 6 });
+        for (const value of ["1", " ", "-1", "eins"]) {
+          process.env[ENV] = value;
+          expect(await record("sel_kat_res", mode, { topN: 6 })).toEqual(
+            standard
+          );
+        }
+      } finally {
+        warn.mockRestore();
+      }
+      process.env[ENV] = "2";
+      const result = await search("sel_kat", mode);
+      expect(ids(result)).toEqual(["ka1", "ka2", "kk1", "ki1"]);
+    });
+
+    test(`AK-3: kein Ersatz übrig, Anzahl bleibt (${mode})`, async () => {
+      const result = await search("sel_kat", mode, { topN: 6 });
+      expect(ids(result)).toEqual(["ka1", "ka2", "ka3", "kk1", "ki1", "ki2"]);
+      expect(capLines()[0]).toMatch(/0 Kategorieseiten ersetzt, 2 ohne Ersatz/);
+    });
+
+    test(`AK-3: Ersatz nie unter der Ähnlichkeitsschwelle, angeheftet oder eigener Wissenstext (${mode})`, async () => {
+      const extra = { filterIdentifiers: [RES_PIN] };
+      const result = await search("sel_kat_filter", mode, extra);
+      const sent = mockRerank.mock.calls[0][1].map((d) => d.id);
+      expect(sent).toEqual(expect.arrayContaining(["rbamf", "rgut"]));
+      // im Modus rerank greifen Schwelle und Pin erst nach dem Reranker
+      if (mode === "rerank")
+        expect(sent).toEqual(expect.arrayContaining(["rfern", "rpin"]));
+      expect(ids(result)).toEqual(["rc0", "rc1", "rc2", "rgut"]);
+      expect(traces[0].selection.categoryCap).toEqual({
+        max: 1,
+        replaced: 1,
+        kept: 2,
+      });
+    });
+
+    test(`AK-5: Auswahlstufe aus, Regel ohne Wirkung (${mode})`, async () => {
+      settings = { course_selection: "off", search_trace: "on" };
+      const standard = await record("sel_kat", mode);
+      process.env[ENV] = "0";
+      expect(standard).toEqual(await record("sel_kat", mode));
+      expect(standard.topK).toEqual([4]);
+      expect(ids(standard.result)).toEqual(["ka1", "ka2", "ka3", "kk1"]);
+      expect(capLines()).toEqual([]);
+    });
+
+    test(`NAK-1: weder Frage noch Name in Logzeile und Suchspur (${mode})`, async () => {
+      await search("sel_kat", mode, {
+        input: "Geheimfrage an Erika Mustermann",
+      });
+      expect(capLines()).toHaveLength(1);
+      expect(traces[0].selection.categoryCap.replaced).toBe(2);
+      for (const text of [capLines()[0], JSON.stringify(traces[0])])
+        expect(text).not.toMatch(/Geheimfrage|Erika|Mustermann/i);
+    });
+  }
+
+  test.each(["default", "hybrid"])(
+    "AK-5: Modus %s, Regel ohne Wirkung",
+    async (mode) => {
+      const standard = await record("sel_kat", mode);
+      process.env[ENV] = "0";
+      expect(standard).toEqual(await record("sel_kat", mode));
+      expect(standard.topK).toEqual([]);
+      expect(capLines()).toEqual([]);
+    }
+  );
+
+  test("Ersatz aus der Reserve hinter topK 12: Reranker gibt alle Kandidaten zurück (hybrid_rerank)", async () => {
+    const result = await search("sel_kat_res", "hybrid_rerank", { topN: 6 });
+    const [, docs, opts] = mockRerank.mock.calls[0];
+    expect(opts.topK).toBe(docs.length);
+    expect(docs).toHaveLength(15);
+    expect(ids(result)).toEqual(["rc0", "rc1", "rc2", "rk1", "ri1", "ri2"]);
+    expect(capLines()[0]).toMatch(
+      /3 Kategorieseiten ersetzt, 2 ohne Ersatz behalten/
+    );
+  });
+
+  test("Reserve im Modus rerank: topK = alle Vektortreffer", async () => {
+    await search("sel_kat_filter", "rerank");
+    const [, docs, opts] = mockRerank.mock.calls[0];
+    expect(docs).toHaveLength(16);
+    expect(opts.topK).toBe(16);
+  });
 });

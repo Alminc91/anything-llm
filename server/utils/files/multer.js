@@ -17,10 +17,14 @@ const fileUploadStorage = multer.diskStorage({
     cb(null, uploadOutput);
   },
   filename: function (_, file, cb) {
-    file.originalname = normalizePath(
-      Buffer.from(file.originalname, "latin1").toString("utf8")
-    );
-    cb(null, file.originalname);
+    try {
+      file.originalname = normalizePath(
+        Buffer.from(file.originalname, "latin1").toString("utf8")
+      );
+    } catch (error) {
+      return cb(error);
+    }
+    cb(null, `${v4().split("-")[0]}-${file.originalname}`);
   },
 });
 
@@ -37,10 +41,14 @@ const fileAPIUploadStorage = multer.diskStorage({
     cb(null, uploadOutput);
   },
   filename: function (_, file, cb) {
-    file.originalname = normalizePath(
-      Buffer.from(file.originalname, "latin1").toString("utf8")
-    );
-    cb(null, file.originalname);
+    try {
+      file.originalname = normalizePath(
+        Buffer.from(file.originalname, "latin1").toString("utf8")
+      );
+    } catch (error) {
+      return cb(error);
+    }
+    cb(null, `${v4().split("-")[0]}-${file.originalname}`);
   },
 });
 
@@ -55,9 +63,13 @@ const assetUploadStorage = multer.diskStorage({
     return cb(null, uploadOutput);
   },
   filename: function (_, file, cb) {
-    file.originalname = normalizePath(
-      Buffer.from(file.originalname, "latin1").toString("utf8")
-    );
+    try {
+      file.originalname = normalizePath(
+        Buffer.from(file.originalname, "latin1").toString("utf8")
+      );
+    } catch (error) {
+      return cb(error);
+    }
     cb(null, file.originalname);
   },
 });
@@ -75,9 +87,14 @@ const pfpUploadStorage = multer.diskStorage({
     return cb(null, uploadOutput);
   },
   filename: function (req, file, cb) {
-    const randomFileName = `${v4()}${path.extname(
-      normalizePath(file.originalname)
-    )}`;
+    let randomFileName;
+    try {
+      randomFileName = `${v4()}${path.extname(
+        normalizePath(file.originalname)
+      )}`;
+    } catch (error) {
+      return cb(error);
+    }
     req.randomFileName = randomFileName;
     cb(null, randomFileName);
   },
@@ -96,9 +113,14 @@ const embedLogoUploadStorage = multer.diskStorage({
     return cb(null, uploadOutput);
   },
   filename: function (req, file, cb) {
-    const randomFileName = `${v4()}${path.extname(
-      normalizePath(file.originalname)
-    )}`;
+    let randomFileName;
+    try {
+      randomFileName = `${v4()}${path.extname(
+        normalizePath(file.originalname)
+      )}`;
+    } catch (error) {
+      return cb(error);
+    }
     req.randomFileName = randomFileName;
     cb(null, randomFileName);
   },

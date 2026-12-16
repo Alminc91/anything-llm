@@ -6,6 +6,7 @@ const { EmbedChats } = require("../../models/embedChats");
 const {
   validEmbedConfig,
   canRespond,
+  canAccessHistory,
   setConnectionMeta,
 } = require("../../utils/middleware/embedMiddleware");
 const { EmbedConfig } = require("../../models/embedConfig");
@@ -446,12 +447,14 @@ function embeddedEndpoints(app) {
   // KIE-503: Konversationsliste einer Widget-Session ("Frühere Chats").
   // BOLA/IDOR-Härtung (analog KIE-505): das Model bindet die Liste an embed_id
   // UND die sessionId aus dem Pfad — es sind nur eigene Konversationen sichtbar.
+  // UP-01a F2: davor dieselbe Zugangsprüfung wie beim Verlauf
+  // (canAccessHistory: Widget aktiv, Origin erlaubt, Sitzungs-ID als UUID).
   // Hinweis zur Platzierung: diese 3-Segment-Route kollidiert NICHT mit der
   // generischen 2-Segment-Route GET /embed/:embedId/:sessionId (Express matcht
   // strikt nach Segmentanzahl) — sie steht nur der Lesbarkeit halber davor.
   app.get(
     "/embed/:embedId/:sessionId/conversations",
-    [validEmbedConfig],
+    [validEmbedConfig, canAccessHistory],
     async (request, response) => {
       try {
         const { sessionId } = request.params;
@@ -471,7 +474,7 @@ function embeddedEndpoints(app) {
 
   app.get(
     "/embed/:embedId/:sessionId",
-    [validEmbedConfig],
+    [validEmbedConfig, canAccessHistory],
     async (request, response) => {
       try {
         const { sessionId } = request.params;
@@ -508,7 +511,7 @@ function embeddedEndpoints(app) {
 
   app.delete(
     "/embed/:embedId/:sessionId",
-    [validEmbedConfig],
+    [validEmbedConfig, canAccessHistory],
     async (request, response) => {
       try {
         const { sessionId } = request.params;
@@ -543,9 +546,11 @@ function embeddedEndpoints(app) {
   // Reihe der Zählerbuch-Transaktionen. chatId muss deshalb eine positive ganze
   // Zahl sein (sonst 400, ohne Datenbankzugriff). Zu viele Bewertungen einer
   // Sitzung bzw. eine volle Reihe meldet das Model; die Antwort ist dann 429.
+  // UP-01a F2: davor dieselbe Zugangsprüfung wie beim Verlauf
+  // (canAccessHistory: Widget aktiv, Origin erlaubt, Sitzungs-ID als UUID).
   app.post(
     "/embed/:embedId/:sessionId/feedback",
-    [validEmbedConfig],
+    [validEmbedConfig, canAccessHistory],
     async (request, response) => {
       try {
         const { sessionId } = request.params;

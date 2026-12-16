@@ -14,9 +14,11 @@ class ImportedPlugin {
     this.config = config;
     this.handlerLocation = path.resolve(
       pluginsPath,
-      this.config.hubId,
+      normalizePath(this.config.hubId),
       "handler.js"
     );
+    if (!isWithin(pluginsPath, this.handlerLocation))
+      throw new Error("Plugin handler does not pass path validation.");
     delete require.cache[require.resolve(this.handlerLocation)];
     this.handler = require(this.handlerLocation);
     this.name = config.hubId;
@@ -121,7 +123,8 @@ class ImportedPlugin {
     );
     if (!currentConfig) return;
 
-    const updatedConfig = { ...currentConfig, ...config };
+    const { hubId: _drop, ...safeConfig } = config;
+    const updatedConfig = { ...currentConfig, ...safeConfig };
     fs.writeFileSync(configLocation, JSON.stringify(updatedConfig, null, 2));
     return updatedConfig;
   }
@@ -277,6 +280,17 @@ class ImportedPlugin {
       // Note: https://github.com/cthackers/adm-zip?tab=readme-ov-file#electron-original-fs
       const AdmZip = require("adm-zip");
       const zip = new AdmZip(zipFilePath);
+
+      // Validate all zip entries to prevent Zip Slip path traversal attacks (CWE-22)
+      for (const entry of zip.getEntries()) {
+        const entryPath = path.resolve(pluginFolder, entry.entryName);
+        if (!isWithin(pluginFolder, entryPath) && pluginFolder !== entryPath) {
+          throw new Error(
+            `[ImportedPlugin.importCommunityItemFromUrl]: Entry "${entry.entryName}" would extract outside plugin folder - not allowed.`
+          );
+        }
+      }
+
       zip.extractAllTo(pluginFolder);
 
       // We want to make sure specific keys are set to the proper values for

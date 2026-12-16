@@ -319,6 +319,16 @@ const User = {
   },
 
   checkPasswordComplexity: function (passwordInput = "") {
+    // An all-asterisk value looks like the masked placeholder of the UI, so
+    // it is never accepted as a password (UP-01a F5, after upstream
+    // cc33b05c8 for the instance password). Passwords that mix asterisks
+    // with other characters stay valid.
+    if (/^\*+$/.test(String(passwordInput)))
+      return {
+        checkedOK: false,
+        error: "Password cannot consist of only asterisks (*).",
+      };
+
     const passwordComplexity = require("joi-password-complexity");
     // Can be set via ENV variable on boot. No frontend config at this time.
     // Docs: https://www.npmjs.com/package/joi-password-complexity

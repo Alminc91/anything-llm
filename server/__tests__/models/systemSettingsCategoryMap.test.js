@@ -164,7 +164,12 @@ describe("kein Ausgabeweg für die Karte", () => {
       sendStatus: jest.fn().mockReturnThis(),
       end: jest.fn(),
     };
-    await handler({ query: { labels: `${LABEL},support_email` } }, response);
+    // header() wie unter Express: Die Route liest den Nutzer der Sitzung
+    // (UP-01a, Manager-Filter); ohne Token ist das der Einbenutzerbetrieb.
+    await handler(
+      { query: { labels: `${LABEL},support_email` }, header: () => undefined },
+      response
+    );
     const sent = JSON.stringify(response.json.mock.calls);
     expect(sent).not.toContain(LABEL);
     expect(sent).not.toContain("vhs-beispiel");

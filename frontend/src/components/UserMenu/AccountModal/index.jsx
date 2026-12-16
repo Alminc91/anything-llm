@@ -12,6 +12,7 @@ import { useState, useEffect } from "react";
 import { Tooltip } from "react-tooltip";
 import { safeJsonParse } from "@/utils/request";
 import Toggle from "@/components/lib/Toggle";
+import PasswordInput from "@/components/lib/PasswordInput";
 import {
   USERNAME_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
@@ -167,12 +168,12 @@ export default function AccountModal({ user, hideModal }) {
                 >
                   {t("profile_settings.new_password")}
                 </label>
-                <input
+                <PasswordInput
                   name="password"
-                  type="text"
                   className="border-none bg-theme-settings-input-bg placeholder:text-theme-settings-input-placeholder border-gray-500 text-white text-sm rounded-lg focus:outline-primary-button active:outline-primary-button outline-none block w-full p-2.5"
                   placeholder={`${user.username}'s new password`}
                   minLength={8}
+                  autoComplete="new-password"
                 />
                 <p className="mt-2 text-xs text-white/60">
                   {t("profile_settings.password_description")}

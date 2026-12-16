@@ -103,18 +103,6 @@ const webBrowsing = {
           },
 
           /**
-           * Utility function to truncate a string to a given length for debugging
-           * calls to the API while keeping the actual values mostly intact
-           * @param {string} str - The string to truncate
-           * @param {number} length - The length to truncate the string to
-           * @returns {string} The truncated string
-           */
-          middleTruncate(str, length = 5) {
-            if (str.length <= length) return str;
-            return `${str.slice(0, length)}...${str.slice(-length)}`;
-          },
-
-          /**
            * Use Google Custom Search Engines
            * Free to set up, easy to use, 100 calls/day
            * https://programmablesearchengine.google.com/controlpanel/create
@@ -143,7 +131,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ key: this.middleTruncate(process.env.AGENT_GSE_KEY, 5), cx: this.middleTruncate(process.env.AGENT_GSE_CTX, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((searchResult) => searchResult?.items || [])
@@ -209,7 +197,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ auth: this.middleTruncate(process.env.AGENT_SERPAPI_API_KEY, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((data) => {
@@ -459,7 +447,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ auth: this.middleTruncate(process.env.AGENT_SEARCHAPI_API_KEY, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((data) => {
@@ -529,7 +517,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ auth: this.middleTruncate(process.env.AGENT_SERPER_DEV_KEY, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((data) => {
@@ -591,7 +579,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ auth: this.middleTruncate(process.env.AGENT_BING_SEARCH_API_KEY, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((data) => {
@@ -664,7 +652,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ auth: this.middleTruncate(process.env.AGENT_SERPLY_API_KEY, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((data) => {
@@ -737,18 +725,19 @@ const webBrowsing = {
             })
               .then((res) => {
                 if (res.ok) return res.json();
-                throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ url: searchURL.toString() })}`
-                );
+                throw new Error(`${res.status} - ${res.statusText}`);
               })
               .then((data) => {
                 return { response: data, error: null };
               })
               .catch((e) => {
                 this.super.handlerProps.log(
-                  `SearXNG Search Error: ${e.message}`
+                  `SearXNG Search Error: ${e.message}. url: ${searchURL.toString()}`
                 );
-                return { response: null, error: e.message };
+                return {
+                  response: null,
+                  error: `${e.message}. params: ${JSON.stringify({ q: query })}`,
+                };
               });
             if (error)
               return `There was an error searching for content. ${error}`;
@@ -801,7 +790,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ auth: this.middleTruncate(process.env.AGENT_TAVILY_API_KEY, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((data) => {
@@ -937,7 +926,7 @@ const webBrowsing = {
               .then((res) => {
                 if (res.ok) return res.json();
                 throw new Error(
-                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ auth: this.middleTruncate(process.env.AGENT_EXA_API_KEY, 5), q: query })}`
+                  `${res.status} - ${res.statusText}. params: ${JSON.stringify({ q: query })}`
                 );
               })
               .then((data) => {
