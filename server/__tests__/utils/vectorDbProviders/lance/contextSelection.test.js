@@ -14,6 +14,7 @@ const {
   SELECTION_TIE_SPAN,
   SELECTION_TIE_LOGIT,
   SELECTION_FLOOR,
+  SELECTION_MAX_CATEGORY,
   classifyRow,
   selectContexts,
   selectionConfig,
@@ -46,8 +47,12 @@ const STANDARD = {
   logitSpan: LOGIT,
   floor: FLOOR,
   personLogit: PERSON,
+  maxCategory: 1,
   ...INFO,
 };
+// Die Tests der Stufenregel laufen ohne Kategorieregel (KIE-619, eigener
+// Block am Ende); mit dem Wert 0 gilt genau der Stand davor
+const OHNE_KATEGORIE = { maxCategory: 0 };
 
 const kurs = (id, score, start, bookable = true) => ({
   id,
@@ -67,7 +72,18 @@ const info = (id, score) => ({
 });
 const ids = (rows) => rows.map((r) => r.id);
 const run = (candidates, topN = 4, settings, today = TODAY) =>
-  selectContexts(candidates, { topN, today, settings });
+  selectContexts(candidates, {
+    topN,
+    today,
+    settings: { ...OHNE_KATEGORIE, ...settings },
+  });
+// mulberry32: 32-Bit-Ganzzahlarithmetik (Math.imul), Periode 2^32
+const mulberry32 = (seed) => () => {
+  let t = (seed = (seed + 0x6d2b79f5) | 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
 const byScoreDesc = (rows) =>
   [...rows].sort((a, b) => b.rerank_score - a.rerank_score);
 
@@ -213,6 +229,7 @@ describe("Konstanten und Konfiguration", () => {
       logitSpan: 1,
       floor: 0.3,
       personLogit: 1.5,
+      maxCategory: 1,
       ...INFO,
     });
   });
@@ -238,6 +255,7 @@ describe("Konstanten und Konfiguration", () => {
       logitSpan: 1,
       floor: 0.5,
       personLogit: 1.5,
+      maxCategory: 1,
       ...INFO,
     });
     // Spanne 0 ist der Rückweg auf exakten Gleichstand (Entscheidung D1)
@@ -730,13 +748,6 @@ describe("D7 (K-R1): innerhalb der Stufe Warteliste der früheste künftige Begi
 });
 
 describe("AK-2: Garantie über zufällige Pools", () => {
-  // mulberry32: 32-Bit-Ganzzahlarithmetik (Math.imul), Periode 2^32
-  const mulberry32 = (seed) => () => {
-    let t = (seed = (seed + 0x6d2b79f5) | 0);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
   const day = (offset) => {
     const d = new Date(`${TODAY}T12:00:00Z`);
     d.setUTCDate(d.getUTCDate() + offset);
@@ -1088,12 +1099,16 @@ describe("K-R9 (D10): gleich relevant auch auf der Log-Odds-Skala", () => {
   });
 
   test("Rückweg ohne Neubau: COURSE_SELECTION_TIE_LOGIT=100 ergibt den Stand vor K-R9", () => {
-    const settings = selectionConfig({ COURSE_SELECTION_TIE_LOGIT: "100" });
+    const settings = selectionConfig({
+      COURSE_SELECTION_TIE_LOGIT: "100",
+      COURSE_SELECTION_MAX_CATEGORY: "0",
+    });
     expect(settings).toEqual({
       span: 0.02,
       logitSpan: 100,
       floor: 0.3,
       personLogit: 1.5,
+      maxCategory: 0,
       ...INFO,
     });
     const yoga = pick(YOGA, settings);
@@ -1761,7 +1776,7 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
       stats.lists += 1;
       // Produktionspool: der Reranker liefert topK = max(topN, 12) Zeilen.
       const rows = toRows(entry.kandidaten).slice(0, POOL);
-      const out = selectContexts(rows, { topN: 4, today: TODAY });
+      const out = run(rows);
       const cls = rows.map((r) => classifyRow(r, TODAY));
       if (!cls.some((c) => c.score !== null)) {
         // degradierte Liste (Parallel-Lauf ohne Scores) → identisch
@@ -1823,7 +1838,7 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
   });
 });
 
-describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
+describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
   // Kategorieseite nach der Namensregel der Infoplätze (isOverviewPage)
   const kat = (id, score) => ({
     id,
@@ -1841,7 +1856,7 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
   const pairs = (swaps) => swaps.map((s) => [s.row.id, s.reason]);
 
   // Schwierige Frage: nur 1 Kurs ≥ Boden, also keine Kursfrage (Regel 3
-  // greift nicht), heute 3 Kategorieseiten unter den 4 Quellen
+  // greift nicht), ohne die Kategorieregel 3 Kategorieseiten unter 4 Quellen
   const SCHWER = () => [
     kat("k1", 0.6),
     kat("k2", 0.5),
@@ -1854,82 +1869,125 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
     info("kontakt", 0.1),
   ];
 
-  describe("Schalter", () => {
-    test("nicht gesetzt: kein Feld maxCategory, Ergebnis exakt wie heute", () => {
-      expect(selectionConfig({})).not.toHaveProperty("maxCategory");
-      expect(selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: "" })).toEqual(
-        STANDARD
-      );
-      const pools = [
-        SCHWER(),
-        [
-          kat("a", 0.9),
-          kat("b", 0.8),
-          kat("c", 0.7),
-          kat("d", 0.6),
-          info("x", 0.5),
-        ],
-        [
-          kat("a", 0.9),
-          kat("b", 0.8),
-          kurs("K", 0.7, "2026-11-01"),
-          kat("c", 0.6),
-          info("x", 0.5),
-        ],
-      ];
-      for (const pool of pools) {
-        const today = run(pool, 4);
-        const aus = run(pool, 4, STANDARD);
-        expect(aus).toEqual(today);
-        expect(aus).not.toHaveProperty("categoryCap");
-        expect(aus.rule).toBe(
-          "stufe-span0.02-logit1-floor0.3-deckel1-person1.5"
-        );
-      }
-      // die schwierige Frage behält heute ihre 3 Kategorieseiten
-      expect(ids(run(SCHWER()).selected)).toEqual(["k1", "k2", "k3", "K1"]);
+  describe("Stellgröße COURSE_SELECTION_MAX_CATEGORY (AK-1, AK-2)", () => {
+    const read = (raw) =>
+      selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: raw }).maxCategory;
+
+    test("Standard 1, leer gilt als nicht gesetzt; gültig ist jede ganze Zahl ab 0", () => {
+      expect(SELECTION_MAX_CATEGORY).toBe(1);
+      expect(selectionConfig({}).maxCategory).toBe(1);
+      expect([read(""), read("  "), read("1")]).toEqual([1, 1, 1]);
+      expect([read("0"), read(" 2 "), read("12")]).toEqual([0, 2, 12]);
     });
 
-    test("Env: ganze Zahl ab 0, mit Leerzeichen", () => {
-      expect(selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: "1" })).toEqual({
-        ...STANDARD,
-        maxCategory: 1,
-      });
-      expect(
-        selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: "0" }).maxCategory
-      ).toBe(0);
-      expect(
-        selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: " 2 " }).maxCategory
-      ).toBe(2);
-    });
-
-    test("ungültiger Wert: Regel aus, Hinweis einmal im Log", () => {
+    test("ungültig: Standard 1 und einmal ein Hinweis im Log", () => {
       jest.isolateModules(() => {
         const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
         try {
           const fresh = require(MODULE);
-          for (const bad of ["-1", "1.5", "eins", "0x1", "1e0", "NaN"])
+          for (const bad of ["-1", "1.5", "0,5", "aus", "NaN", "Infinity"])
             expect(
               fresh.selectionConfig({ COURSE_SELECTION_MAX_CATEGORY: bad })
             ).toEqual(STANDARD);
           expect(warn).toHaveBeenCalledTimes(1);
-          const [message] = warn.mock.calls[0];
-          expect(message).toMatch(/COURSE_SELECTION_MAX_CATEGORY="-1"/);
-          expect(message).not.toMatch(/[–—]/);
+          expect(warn.mock.calls[0][0]).toBe(
+            '[Auswahlstufe] COURSE_SELECTION_MAX_CATEGORY="-1" ist ungültig (erwartet ist eine ganze Zahl ab 0), es gilt der Standard 1.'
+          );
         } finally {
           warn.mockRestore();
         }
       });
     });
 
-    test("Regelname nennt die Grenze nur, wenn sie gesetzt ist", () => {
+    test("fehlende oder ungültige settings.maxCategory → Standard 1", () => {
+      const standard = run(SCHWER(), 4, STANDARD);
+      for (const settings of [
+        undefined,
+        {},
+        { maxCategory: -1 },
+        { maxCategory: 1.5 },
+        { maxCategory: "0" },
+        { maxCategory: null },
+      ])
+        expect(
+          selectContexts(SCHWER(), { topN: 4, today: TODAY, settings })
+        ).toEqual(standard);
+    });
+
+    test("0: Regel aus, Kategorieseiten bleiben, kein Feld categoryCap", () => {
+      const out = run(SCHWER(), 4, CAP(0));
+      expect(ids(out.selected)).toEqual(["k1", "k2", "k3", "K1"]);
+      expect(out).not.toHaveProperty("categoryCap");
+      expect(out.changed).toBe(false);
+      expect(out.rule).toBe("stufe-span0.02-logit1-floor0.3-deckel1-person1.5");
+    });
+
+    test("Regelname nennt die Grenze, wenn die Regel an ist", () => {
       expect(run(SCHWER(), 4, CAP(1)).rule).toBe(
         "stufe-span0.02-logit1-floor0.3-deckel1-person1.5-kategorie1"
       );
     });
   });
 
-  describe("Schalter 1", () => {
+  test("AK-3: auf 3000 Zufallspools gleich viele Dokumente, Ersatz nur zulässig, Kategorieseite nur ohne Ersatz", () => {
+    const random = mulberry32(619);
+    const pick = (list) => list[Math.floor(random() * list.length)];
+    const isKat = (r) => /_kategorie/.test(r.title);
+    const isErsatz = (r) => !isKat(r) && !/^bamf_/.test(r.title);
+    let replaced = 0;
+    let kept = 0;
+    for (let t = 0; t < 3000; t++) {
+      const rows = byScoreDesc(
+        Array.from({ length: Math.floor(random() * 20) }, (_, i) => {
+          const score = random() ** 2;
+          const start = `2026-1${pick([0, 1, 2])}-1${pick([0, 5, 9])}`;
+          return pick([
+            () => kat(`k${i}`, score),
+            () => kat(`k${i}`, score),
+            () => kurs(`K${i}`, score, start, random() > 0.2),
+            () => info(`i${i}`, score),
+            () => wissen(`w${i}`, score),
+          ])();
+        })
+      );
+      if (t % 10 === 0) rows.forEach((r) => delete r.rerank_score);
+      const pool = rows.slice(0, 12);
+      const reserve = rows.slice(12);
+      const topN = pick([1, 4, 6]);
+      const max = pick([1, 1, 2]);
+      const call = (maxCategory) =>
+        selectContexts(pool, {
+          topN,
+          today: TODAY,
+          settings: CAP(maxCategory),
+          reserve,
+        });
+      const aus = call(0);
+      const an = call(max);
+      expect(an.selected).toHaveLength(aus.selected.length);
+      expect(new Set(an.selected).size).toBe(an.selected.length);
+      expect(an.selected).toEqual(an.rerankRanks.map((i) => rows[i]));
+      const added = an.selected.filter((r) => !aus.selected.includes(r));
+      const gone = aus.selected.filter((r) => !an.selected.includes(r));
+      expect(added.every(isErsatz)).toBe(true);
+      expect(gone.every(isKat)).toBe(true);
+      expect(an.categoryCap.replaced).toBe(added.length);
+      // überzählige Kategorieseiten nur, wenn kein Ersatz mehr da ist
+      const over = Math.max(0, an.selected.filter(isKat).length - max);
+      expect(an.categoryCap.kept).toBe(over);
+      if (over > 0)
+        expect(
+          rows.filter((r) => isErsatz(r) && !an.selected.includes(r))
+        ).toEqual([]);
+      replaced += added.length;
+      kept += over;
+    }
+    // beide Fälle kommen vor
+    expect(replaced).toBeGreaterThan(500);
+    expect(kept).toBeGreaterThan(100);
+  });
+
+  describe("höchstens 1 (Standard)", () => {
     test("0 Kurse (few_courses): Ersatz durch echte Infoseiten nach Rang", () => {
       const c = [
         kat("a", 0.9),
@@ -2044,12 +2102,6 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
     test("Kurs vor der nächsten Infoseite: der Kurs kommt", () => {
       const out = run(byScoreDesc(pool(0.26)), 4, CAP(1));
       expect(ids(out.selected)).toEqual(["a", "K1", "K2", "K3"]);
-    });
-
-    test("Schalter 0: auch die beste Kategorieseite wird ersetzt", () => {
-      const out = run(byScoreDesc(pool(0.28)), 4, CAP(0));
-      expect(ids(out.selected)).toEqual(["K1", "K2", "kontakt", "K3"]);
-      expect(out.categoryCap).toEqual({ max: 0, replaced: 2, kept: 0 });
     });
   });
 
@@ -2179,13 +2231,13 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
       expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
     });
 
-    test("Schalter aus: Reserve ohne jede Wirkung", () => {
+    test("Regel aus: Reserve ohne jede Wirkung", () => {
       const list = SCHWER();
       const reserve = [info("x", 0.05), kurs("K9", 0.04, "2026-11-03")];
-      for (const settings of [undefined, STANDARD])
-        expect(
-          selectContexts(list, { topN: 4, today: TODAY, settings, reserve })
-        ).toEqual(run(list, 4, settings));
+      const settings = CAP(0);
+      expect(
+        selectContexts(list, { topN: 4, today: TODAY, settings, reserve })
+      ).toEqual(run(list, 4, settings));
     });
   });
 
@@ -2204,7 +2256,7 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
       kurs("K4", 0.1, "2026-11-04"),
     ];
 
-    test("Schalter aus: 5 Kategorieseiten unter 6 Quellen", () => {
+    test("Regel aus: 5 Kategorieseiten unter 6 Quellen", () => {
       expect(ids(run(c(), 6).selected)).toEqual([
         "k1",
         "k2",
@@ -2215,7 +2267,7 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
       ]);
     });
 
-    test("Schalter 1: 6 Quellen, davon 1 Kategorieseite", () => {
+    test("höchstens 1: 6 Quellen, davon 1 Kategorieseite", () => {
       const out = run(c(), 6, CAP(1));
       expect(ids(out.selected)).toEqual([
         "k1",
@@ -2228,7 +2280,7 @@ describe("Benchmark Kategorieregel (COURSE_SELECTION_MAX_CATEGORY)", () => {
       expect(out.categoryCap).toEqual({ max: 1, replaced: 4, kept: 0 });
     });
 
-    test("Schalter 2: die zwei besten Kategorieseiten bleiben", () => {
+    test("höchstens 2: die zwei besten Kategorieseiten bleiben", () => {
       const out = run(c(), 6, CAP(2));
       expect(ids(out.selected)).toEqual([
         "k1",

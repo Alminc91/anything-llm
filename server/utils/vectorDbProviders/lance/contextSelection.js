@@ -39,7 +39,8 @@
  *    gewählten Kurs, dessen Score mehr als SPANNE oder dessen Log-Odds mehr
  *    als LOGIT_SPANNE höher sind.
  *    Wählbar sind die Kurse der heutigen Top-N und Kurse mit
- *    `score ≥ BODEN`; ein Kurs unter dem Boden kommt nie von außerhalb dazu.
+ *    `score ≥ BODEN`; ein Kurs unter dem Boden kommt nie von außerhalb dazu
+ *    (Ausnahme: Ersatz nach Regel 6).
  * 2b. Kursleitung (Variante „Person“, 8.2.1, Spezifikation
  *    issues/kursauswahl-kursleitung.md): Nennt die Suchanfrage den
  *    Nachnamen einer Kursleitung, die mindestens 2 Kurse im Pool hat, und
@@ -64,16 +65,17 @@
  *    hinter gleich relevante künftige buchbare Kurse; bekannte Abweichung,
  *    der Prompt bleibt unverändert (HC4, K-L5).
  * 5. Ohne Reranker-Scores, mit < 2 Kursen oder ohne gültiges Datum:
- *    Ausgabe = `candidates.slice(0, topN)`.
- * 6. Experiment „Benchmark Kategorieregel“ (Env COURSE_SELECTION_MAX_CATEGORY,
- *    nicht gesetzt = aus): Nach den Regeln 1 bis 5, in jedem Zweig, stehen
- *    unter den gewählten Dokumenten höchstens so viele Kategorieseiten
- *    (Namensregel der Infoplätze, isOverviewPage). Die rangniedrigsten
- *    überzähligen weichen den nächstbesten Nicht-Kategorie-Treffern der
- *    Kandidatenreihenfolge (Kurse oder Infoseiten, ohne Boden; eigene
- *    Wissenstexte nicht). Fehlt Ersatz, bleiben sie: nie weniger Dokumente.
- *    Ersatzkurse stehen hinter den Kursplätzen der Stufenregel, Ersatz-
- *    Infoseiten auf ihrem Platz der Kandidatenreihenfolge.
+ *    Ausgabe = `candidates.slice(0, topN)`, danach Regel 6.
+ * 6. Kategorieregel (KIE-619, Spezifikation issues/KIE-619-kategorieregel.md,
+ *    Env COURSE_SELECTION_MAX_CATEGORY, Standard 1, 0 = aus): Nach den
+ *    Regeln 1 bis 5, in jedem Zweig, stehen unter den gewählten Dokumenten
+ *    höchstens so viele Kategorieseiten (Namensregel der Infoplätze,
+ *    isOverviewPage). Die rangniedrigsten überzähligen weichen den
+ *    nächstbesten Nicht-Kategorie-Treffern der Kandidatenreihenfolge (Kurse
+ *    oder Infoseiten, ohne Boden; eigene Wissenstexte nicht), auch hinter dem
+ *    Pool der Stufe (`reserve`). Fehlt Ersatz, bleiben sie: nie weniger
+ *    Dokumente. Ersatzkurse stehen hinter den Kursplätzen der Stufenregel,
+ *    Ersatz-Infoseiten auf ihrem Platz der Kandidatenreihenfolge.
  *
  * Kandidaten werden nie verändert; die Ausgabe enthält dieselben Objekt-
  * Referenzen wie die Eingabe.
@@ -106,11 +108,10 @@ const INFO_SLOTS = 2;
 /** Mindestscore einer zusätzlichen Infoseite (Env INFO_SLOTS_MIN_SCORE). */
 const INFO_SLOTS_MIN_SCORE = 0.02;
 /**
- * Höchstzahl Kategorieseiten unter den gewählten Dokumenten (Regel 6,
- * Experiment „Benchmark Kategorieregel“), ganze Zahl ab 0. Nicht gesetzt =
- * keine Grenze, Ergebnis wie vor dem Experiment.
+ * Höchstzahl Kategorieseiten unter den gewählten Dokumenten (Regel 6, Env
+ * COURSE_SELECTION_MAX_CATEGORY, 0 = aus, keine Grenze).
  */
-const CATEGORY_ENV = "COURSE_SELECTION_MAX_CATEGORY";
+const SELECTION_MAX_CATEGORY = 1;
 /**
  * Titel von Kursübersichten, Kurssuche- und Lehrkräfte-Seiten. Eine Quelle
  * für die Infoplätze (infoSlots.js) und Regel 6; hier statt in infoSlots.js,
@@ -194,7 +195,6 @@ const isPositive = (n) => Number.isFinite(n) && n > 0;
 const isNonNegative = (n) => Number.isFinite(n) && n >= 0;
 const isSlotCount = (n) => Number.isInteger(n) && n >= 0 && n <= 2;
 const isCount = (n) => Number.isInteger(n) && n >= 0;
-const COUNT_TEXT = /^\s*\d+\s*$/;
 const hasValue = (v) =>
   v !== undefined && v !== null && String(v).trim() !== "";
 
@@ -235,6 +235,7 @@ const UNIT_INTERVAL = [
 const POSITIVE = [isPositive, "eine Zahl größer 0 mit Dezimalpunkt"];
 const NON_NEGATIVE = [isNonNegative, "eine Zahl ab 0 mit Dezimalpunkt"];
 const SLOT_COUNT = [isSlotCount, "eine ganze Zahl von 0 bis 2"];
+const COUNT = [isCount, "eine ganze Zahl ab 0"];
 
 /** Stellgrößen mit Env-Override: Feld, Env-Name, Standard, [Prüfung, Erwartung]. */
 const ENV_SETTINGS = Object.freeze([
@@ -246,6 +247,12 @@ const ENV_SETTINGS = Object.freeze([
     "COURSE_SELECTION_PERSON_LOGIT",
     SELECTION_PERSON_LOGIT,
     NON_NEGATIVE,
+  ],
+  [
+    "maxCategory",
+    "COURSE_SELECTION_MAX_CATEGORY",
+    SELECTION_MAX_CATEGORY,
+    COUNT,
   ],
   ["infoSlots", "INFO_SLOTS", INFO_SLOTS, SLOT_COUNT],
   ["infoMinScore", "INFO_SLOTS_MIN_SCORE", INFO_SLOTS_MIN_SCORE, UNIT_INTERVAL],
@@ -267,17 +274,16 @@ function noticeInvalidEnv(invalid) {
 /**
  * Stellgrößen mit Env-Override (COURSE_SELECTION_TIE_SPAN und
  * COURSE_SELECTION_FLOOR je 0 bis 1, COURSE_SELECTION_TIE_LOGIT größer 0,
- * COURSE_SELECTION_PERSON_LOGIT ab 0, mit Dezimalpunkt; für die Infoplätze
+ * COURSE_SELECTION_PERSON_LOGIT ab 0, mit Dezimalpunkt;
+ * COURSE_SELECTION_MAX_CATEGORY ganzzahlig ab 0; für die Infoplätze
  * INFO_SLOTS 0 bis 2 ganzzahlig, INFO_SLOTS_MIN_SCORE 0 bis 1). Ungültige Werte
  * fallen auf den Standard zurück, ein gesetzter ungültiger Wert steht
- * einmal im Log; leer gilt als nicht gesetzt. COURSE_SELECTION_MAX_CATEGORY
- * (Regel 6, ganze Zahl ab 0) steht nur gültig gesetzt als `maxCategory` im
- * Ergebnis.
+ * einmal im Log; leer gilt als nicht gesetzt.
  * COURSE_SELECTION_KEEP/BAND sind ohne Wirkung (einmaliger Hinweis).
  * @param {Record<string, string|undefined>} [env]
  * @returns {{span:number, logitSpan:number, floor:number,
- *   personLogit:number, infoSlots:number, infoMinScore:number,
- *   maxCategory?:number}}
+ *   personLogit:number, maxCategory:number, infoSlots:number,
+ *   infoMinScore:number}}
  */
 function selectionConfig(env = process.env) {
   noticeObsoleteEnv(env);
@@ -296,16 +302,6 @@ function selectionConfig(env = process.env) {
         `${key}=${JSON.stringify(String(raw).slice(0, 40))} ist ungültig (erwartet ist ${expected}), es gilt der Standard ${standard}`
       );
   }
-  // Regel 6: ohne gültigen Wert fehlt das Feld, die Regel ist aus
-  const rawCap = env?.[CATEGORY_ENV];
-  if (hasValue(rawCap)) {
-    const cap = COUNT_TEXT.test(String(rawCap)) ? Number(rawCap) : NaN;
-    if (isCount(cap)) config.maxCategory = cap;
-    else
-      invalid.push(
-        `${CATEGORY_ENV}=${JSON.stringify(String(rawCap).slice(0, 40))} ist ungültig (erwartet ist eine ganze Zahl ab 0), die Kategorieregel ist aus`
-      );
-  }
   noticeInvalidEnv(invalid);
   return config;
 }
@@ -320,7 +316,9 @@ function normalizeSettings(settings) {
     personLogit: isNonNegative(s.personLogit)
       ? s.personLogit
       : SELECTION_PERSON_LOGIT,
-    maxCategory: isCount(s.maxCategory) ? s.maxCategory : null,
+    maxCategory: isCount(s.maxCategory)
+      ? s.maxCategory
+      : SELECTION_MAX_CATEGORY,
   };
 }
 
@@ -357,13 +355,13 @@ const isReplacementRow = (row) =>
  * Regel 6: überzählige Kategorieseiten unter `chosen` und ihr Ersatz.
  * @param {object[]} list - Kandidaten
  * @param {number[]} chosen - gewählte Indizes
- * @param {number|null} max - Höchstzahl, null = Regel aus
+ * @param {number} max - Höchstzahl, 0 = Regel aus
  * @returns {null|{max:number, replaced:number, kept:number, drop:number[],
  *   add:number[]}} `drop` und `add` gleich lang, beide in
  *   Kandidatenreihenfolge; `kept`: überzählig ohne Ersatz.
  */
 function capCategories(list, chosen, max) {
-  if (!isCount(max)) return null;
+  if (max === 0) return null;
   const taken = new Set(chosen);
   const categories = [...chosen]
     .sort((a, b) => a - b)
@@ -378,7 +376,7 @@ function capCategories(list, chosen, max) {
   return { max, replaced: add.length, kept: excess - add.length, drop, add };
 }
 
-/** Ergebnisfeld `categoryCap` (nur mit gesetzter Regel 6). */
+/** Ergebnisfeld `categoryCap` (fehlt, wenn Regel 6 aus ist). */
 const capField = (cap) =>
   cap
     ? { categoryCap: { max: cap.max, replaced: cap.replaced, kept: cap.kept } }
@@ -605,7 +603,7 @@ function stepRule(eligible, slots, info, cfg, person = null) {
 
 const ruleLabel = (cfg) =>
   `stufe-span${cfg.span}-logit${cfg.logitSpan}-floor${cfg.floor}-deckel${MAX_NON_COURSE}-person${cfg.personLogit}${
-    cfg.maxCategory === null ? "" : `-kategorie${cfg.maxCategory}`
+    cfg.maxCategory === 0 ? "" : `-kategorie${cfg.maxCategory}`
   }`;
 
 /** Ergebnisfeld `person`, wenn Regel 2b nicht lief oder nichts erkannte. */
@@ -646,7 +644,7 @@ const NO_PERSON = () => ({ keys: [], courses: 0, applied: false });
  *   Kandidatenreihenfolge), Zahl der Kurse mit Schlüssel und ob ein
  *   Führender einen Schlüssel trug. Nur für die Suchspur, die daraus keine
  *   Namen übernimmt (NAK-3).
- *   `categoryCap` nur mit gesetzter Regel 6: {max, replaced, kept}
+ *   `categoryCap` (fehlt, wenn Regel 6 aus ist): {max, replaced, kept}
  *   (ersetzte und mangels Ersatz behaltene überzählige Kategorieseiten).
  */
 function selectContexts(
@@ -828,10 +826,10 @@ module.exports = {
   SELECTION_TIE_LOGIT,
   SELECTION_PERSON_LOGIT,
   SELECTION_FLOOR,
+  SELECTION_MAX_CATEGORY,
   SELECTION_POOL_MIN,
   COURSE_QUERY_MIN,
   MAX_NON_COURSE,
-  CATEGORY_ENV,
   OVERVIEW_TITLE,
   KNOWLEDGE_TITLE,
   isOverviewPage,

@@ -59,8 +59,15 @@ const HAUPT = () => [
 const HAUPT_82 = ["f1", "b1", "f2", "b3"];
 const HAUPT_PERSON = ["b2", "f1", "b1", "f2"];
 
+// ohne Kategorieregel (KIE-619, eigene Tests in contextSelection.test.js)
+const OHNE_KATEGORIE = { maxCategory: 0 };
 const run = (rows, query, settings, topN = 4) =>
-  selectContexts(rows, { topN, today: TODAY, settings, query });
+  selectContexts(rows, {
+    topN,
+    today: TODAY,
+    settings: { ...OHNE_KATEGORIE, ...settings },
+    query,
+  });
 
 /** Schlüssel, die selectContexts für zwei Kurse mit diesem Text erkennt. */
 const keysFor = (leitungText, query) => {
@@ -400,7 +407,10 @@ describe("AK-5: Stellgröße COURSE_SELECTION_PERSON_LOGIT", () => {
   });
 
   test("0 schaltet die Regel ganz ab (keine Erkennung, Ergebnis wie 8.2)", () => {
-    const settings = selectionConfig({ COURSE_SELECTION_PERSON_LOGIT: "0" });
+    const settings = selectionConfig({
+      COURSE_SELECTION_PERSON_LOGIT: "0",
+      COURSE_SELECTION_MAX_CATEGORY: "0",
+    });
     const out = run(HAUPT(), QUERY, settings);
     expect(ids(out)).toEqual(HAUPT_82);
     expect(out.person).toEqual({ keys: [], courses: 0, applied: false });
@@ -408,7 +418,10 @@ describe("AK-5: Stellgröße COURSE_SELECTION_PERSON_LOGIT", () => {
   });
 
   test("Wert unter der Log-Odds-Spanne wirkt wie diese (D1)", () => {
-    const settings = selectionConfig({ COURSE_SELECTION_PERSON_LOGIT: "0.5" });
+    const settings = selectionConfig({
+      COURSE_SELECTION_PERSON_LOGIT: "0.5",
+      COURSE_SELECTION_MAX_CATEGORY: "0",
+    });
     const out = run(HAUPT(), QUERY, settings);
     expect(ids(out)).toEqual(HAUPT_82);
     expect(out.rule).toBe("stufe-span0.02-logit1-floor0.3-deckel1-person0.5");

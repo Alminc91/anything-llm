@@ -198,7 +198,7 @@ describe("Stellgrößen INFO_SLOTS und INFO_SLOTS_MIN_SCORE (AK-6)", () => {
   });
 });
 
-describe("Namensregel gemeinsam mit der Auswahlstufe (Benchmark Kategorieregel)", () => {
+describe("Namensregel gemeinsam mit der Kategorieregel (KIE-619)", () => {
   const {
     isOverviewPage,
     isKnowledgeText,

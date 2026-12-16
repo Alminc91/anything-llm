@@ -61,10 +61,8 @@ const COURSE_COLUMN_SQL_TYPES = Object.freeze({
   bookable: "BOOLEAN",
 });
 
-/** Benchmark Kategorieregel: COURSE_SELECTION_MAX_CATEGORY gilt. */
-const categoryCapOn = (selection) =>
-  Number.isInteger(selection?.settings?.maxCategory) &&
-  selection.settings.maxCategory >= 0;
+/** Kategorieregel an (Regel 6 in contextSelection.js, 0 = aus)? */
+const categoryCapOn = (selection) => selection?.settings?.maxCategory > 0;
 
 // hasCourseMetadata-Cache: namespace → {value, at}
 const courseMetadataCache = new Map();
@@ -369,8 +367,8 @@ class LanceDb extends VectorDatabase {
     // Stufe wählt daraus. Ohne Stufe exakt der bisherige Aufruf (topK = topN).
     const selectionOn = selection?.enabled === true;
     const rerankTopK = selectionOn ? Math.max(topN, SELECTION_POOL_MIN) : topN;
-    // Benchmark Kategorieregel: alle Kandidaten zurück, der Rest hinter
-    // rerankTopK ist nur Reserve für den Ersatz von Kategorieseiten
+    // Kategorieregel: alle Kandidaten zurück, der Rest hinter rerankTopK ist
+    // nur Reserve für den Ersatz von Kategorieseiten
     const capOn = selectionOn && categoryCapOn(selection);
     let selectionResult = null;
 
@@ -1039,8 +1037,8 @@ class LanceDb extends VectorDatabase {
       };
     };
 
-    // Benchmark Kategorieregel: alle Kandidaten zurück, der Rest hinter
-    // rerankTopK ist nur Reserve für den Ersatz von Kategorieseiten
+    // Kategorieregel: alle Kandidaten zurück, der Rest hinter rerankTopK ist
+    // nur Reserve für den Ersatz von Kategorieseiten
     const capOn = selectionOn && categoryCapOn(selection);
     const baseTopK =
       poolTopK === null ? rerankTopK : Math.max(rerankTopK, poolTopK);
@@ -1071,7 +1069,7 @@ class LanceDb extends VectorDatabase {
     const rerankMs = Date.now() - rerankStart;
 
     // Ohne Reranker-Scores (Degradation) liefert die Stufe ordered.slice(0, topN)
-    // — identisch zur bisherigen Schleife.
+    // — identisch zur bisherigen Schleife, bis auf die Kategorieregel.
     const selectionResult = selectionOn
       ? selectContexts(ordered, {
           topN,
@@ -1555,8 +1553,8 @@ class LanceDb extends VectorDatabase {
   }
 
   /**
-   * Experiment „Benchmark Kategorieregel“ (Regel 6 in contextSelection.js):
-   * eine Zeile je Suche, in der die Regel überzählige Kategorieseiten fand.
+   * Kategorieregel (Regel 6 in contextSelection.js): eine Zeile je Suche, in
+   * der die Regel überzählige Kategorieseiten fand.
    * Nur Zahlen und Workspace, keine Inhalte.
    * @param {string} namespace
    * @param {object|null} selectionResult - Ergebnis von selectContexts
@@ -1577,7 +1575,7 @@ class LanceDb extends VectorDatabase {
    * @param {string} namespace
    * @returns {Promise<{enabled:boolean, reason:string|null, today?:string,
    *   settings?:{span:number, logitSpan:number, floor:number,
-   *   personLogit:number}}>}
+   *   personLogit:number, maxCategory:number}}>}
    */
   async resolveCourseSelection(namespace) {
     try {

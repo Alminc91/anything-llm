@@ -188,6 +188,7 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.INFO_SLOTS;
   delete process.env.INFO_SLOTS_MIN_SCORE;
+  delete process.env.COURSE_SELECTION_MAX_CATEGORY;
   console.log.mockRestore();
   SearchTrace.writeTrace.mockRestore();
 });
@@ -298,6 +299,9 @@ describe("Aufrufe je Frage (AK-4, AK-5)", () => {
   });
 
   test("umgeschrieben: je zwei Aufrufe, der normale Lauf mit topK wie vorher", async () => {
+    // die Kategorieregel (KIE-619) ließe den normalen Lauf alle Kandidaten
+    // zurückgeben
+    process.env.COURSE_SELECTION_MAX_CATEGORY = "0";
     await search({ infoQuery: ORIGINAL });
     expect(embed.mock.calls.map(([text]) => text).sort()).toEqual(
       [SEARCH, ORIGINAL].sort()
@@ -323,6 +327,51 @@ describe("Aufrufe je Frage (AK-4, AK-5)", () => {
     expect(mockRerank).toHaveBeenCalledTimes(2);
     expect(ids(infoSources)).toContain("kontakt");
   });
+});
+
+describe("Kategorieregel davor (KIE-619, AK-4)", () => {
+  // Zur Suchfrage: zwei Übersichten vor zwei Kursen, dann die Kontaktseite.
+  // Die Regel ersetzt die zweite Übersicht durch die Kontaktseite.
+  const SCORES = {
+    kategorie: 0.9,
+    suche: 0.85,
+    k0: 0.8,
+    k1: 0.7,
+    kontakt: 0.2,
+  };
+  beforeEach(() => {
+    mockRerank.mockImplementation(async (query, docs, opts) =>
+      query === ORIGINAL
+        ? scored(query, docs, opts)
+        : docs
+            .map((d) => ({
+              ...d,
+              rerank_score: SCORES[d.id] ?? (d.id === "agb" ? 0.1 : 0.01),
+            }))
+            .sort((a, b) => b.rerank_score - a.rerank_score)
+            .slice(0, opts.topK)
+    );
+  });
+
+  test.each([
+    ["eigene Suche", ORIGINAL],
+    ["gemeinsamer Pool", SEARCH],
+  ])(
+    "%s: aufgefüllt auf 2 Infoseiten, gezählt nach der Kategorieregel",
+    async (_n, infoQuery) => {
+      const result = await search({ infoQuery });
+      const courses = ids(result.sources).slice(1, 3);
+      expect([...courses].sort()).toEqual(["k0", "k1"]);
+      expect(ids(result.sources)).toEqual(["kategorie", ...courses, "kontakt"]);
+      expect(ids(result.infoSources)).toEqual(["agb"]);
+
+      // Regel aus: keine Infoseite in der Auswahl, beide kommen dazu
+      process.env.COURSE_SELECTION_MAX_CATEGORY = "0";
+      const without = await search({ infoQuery });
+      expect(ids(without.sources)).toEqual(["kategorie", "suche", ...courses]);
+      expect(ids(without.infoSources)).toEqual(["kontakt", "agb"]);
+    }
+  );
 });
 
 describe("Abgeschaltet oder nicht zuständig", () => {
