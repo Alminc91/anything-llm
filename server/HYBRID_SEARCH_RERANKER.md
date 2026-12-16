@@ -276,16 +276,24 @@ Sie bestimmt Menge **und Reihenfolge** der Kontexte nach der Regel „erst Relev
 6. **Kategorieregel (KIE-619, `issues/KIE-619-kategorieregel.md`):** Nach den Punkten 1 bis 5
    steht höchstens 1 Kategorieseite unter den gewählten Dokumenten, auch wenn die Stufe sonst
    nichts ändert (weniger als 2 Kurse, keine Reranker-Scores). Kategorieseite = kein Kurs, Titel
-   nach der Namensregel `OVERVIEW_TITLE` (Kursübersichten, Kurssuche- und Lehrkräfte-Seiten,
-   dieselbe wie in Abschnitt 3h).
+   nach der Namensregel `COURSE_OVERVIEW_TITLE` (Kursübersichten und Kurssuche-Seiten). Gezählt
+   werden Abschnitte: Zwei Abschnitte derselben Übersicht sind zwei Kategorieseiten.
+   - **Lehrkräfte-Seiten** (Titel mit `lehrkraefte`, `dozent` oder `kursleit`, Namensregel
+     `TEACHER_TITLE`) zählen nicht als Kategorieseite und bleiben stehen (D3), weil Profile
+     verschiedener Personen einander nicht ersetzen. Im Volltest kam keine vor. Trifft ein Titel
+     beide Namensregeln, ist er eine Kursübersicht; das gilt auch für Profile unter Adressen wie
+     `…_programm_kw_dozenten_…`.
    - Die rangniedrigsten überzähligen weichen den nächstbesten Kursen oder Infoseiten in
      Reranker-Folge, zuerst aus dem Pool, dann aus der Reserve dahinter. Ein Mindestscore gilt
      für den Ersatz nicht. Ähnlichkeitsschwelle, Metadatenfilter, angeheftete Dokumente und
      ausgeschlossene Kurse wirken auf ihn wie auf jeden anderen Treffer. Nie Ersatz sind andere
-     Kategorieseiten und eigene Wissenstexte (`bamf_…`, `wissensmodul`).
+     Kategorieseiten, Lehrkräfte-Seiten und eigene Wissenstexte (`bamf_…`, `wissensmodul`).
    - Fehlt Ersatz, bleibt die Kategorieseite: nie weniger und nie mehr Dokumente als ohne Regel.
    - Ersatzkurse stehen hinter den Kursplätzen der Stufenregel, Ersatz-Infoseiten auf ihrem Platz
      der Reranker-Folge.
+   - **Grenze:** Die Regel gilt je Suche. Findet die Suche weniger als `topN` Treffer, füllt der
+     Chat aus früheren Quellen auf (`fillSourceWindow`), ohne die Regel zu kennen; im Kontext
+     können dann trotzdem mehrere Kategorieseiten stehen.
    - **Anlass:** Punkt 5 greift erst ab 3 Kursen über dem Boden. Am 14.12.2026 hatten von 643 Fragen
      172 trotzdem mindestens 2 Kategorieseiten unter 4 Quellen.
    - **Messung (15.12.2026, dieselben 643 Fragen, blind bewertet):** Regel zusammen mit 6 statt 4
@@ -325,13 +333,16 @@ title, rerankRank, score, naehe, state = `zukuenftig`/`laufend`/`warteliste`/`ke
 reason = `datum` (Kurs gegen einen gleich relevanten mit zeitlichem Vorrang getauscht),
 `deckel` (Übersicht durch Kurs ersetzt) oder `kategorie` (Kategorieregel, als eigener Schritt
 danach angehängt)). Je Grund stehen gleich viele Dokumente in `swappedIn`
-wie in `swappedOut`; `swappedIn` steht in Ausgabereihenfolge.
+wie in `swappedOut`. Zuerst stehen `datum` und `deckel` (`swappedIn` in Ausgabereihenfolge,
+`swappedOut` in Reranker-Folge), danach `kategorie`, beide in Reranker-Folge. Holt die
+Kategorieregel ein Dokument zurück, das die Stufe ausgewechselt hatte, steht es in beiden Listen
+und wird ausgeliefert; was ausgeliefert wurde, zeigt `final.docs`.
 `person` (8.2.1) zeigt die Kursleitungs-Regel nur mit Zahlen und Wahrheitswerten: `matched`
 (Nachname einer Kursleitung mit mindestens 2 Kursen erkannt), `courses` (Kurse mit diesem
 Schlüssel), `applied` (ein Führender trug ihn). Der Nachname steht nie in der Spur, weil er aus
 der Anfrage stammt, die bei Stufe `on` nur als Hash erscheint.
 `categoryCap` zeigt die Kategorieregel: `max` (Grenze), `replaced` (ersetzte) und `kept` (mangels
-Ersatz behaltene überzählige Kategorieseiten); das Feld fehlt, wenn die Regel aus ist. Ein Ersatz
+Ersatz behaltene überzählige Kategorieseiten), je Abschnitt gezählt; das Feld fehlt, wenn die Regel aus ist. Ein Ersatz
 aus der Reserve hat einen `rerankRank` ab `poolTopK` (im Modus `rerank` ab der Zahl der zulässigen
 Pool-Treffer). Im Log steht je Suche mit überzähligen Kategorieseiten eine Zeile
 `Auswahlstufe: <Workspace>: Kategorieregel (höchstens 1): … ersetzt, … ohne Ersatz behalten`,
@@ -437,15 +448,16 @@ am 14.12.2026 (243 Fragen mit bekannter Zielseite): Zielseite unter den Quellen 
    Zusatz), nur mit dem Parameter `infoQuery`, den allein `utils/chats/embed.js` übergibt.
    Workspace-Chat, API, OpenAI-kompatibler Chat, Vektorsuche-API und Agenten bleiben wie vorher.
 2. **Echte Infoseite:** kein Kurs (kein gültiges `start_date`, keine Zeile `Kursnummer:`), der
-   Titel gehört nicht zu Übersichten, Kurssuche- oder Lehrkräfte-Seiten (Namensregel
-   `OVERVIEW_TITLE`) und nicht zu eigenen Wissenstexten (Titel beginnt mit `bamf_` oder enthält
+   Titel gehört nicht zu Übersichten, Kurssuche- oder Lehrkräfte-Seiten (Namensregeln
+   `COURSE_OVERVIEW_TITLE` und `TEACHER_TITLE`) und nicht zu eigenen Wissenstexten (Titel beginnt mit `bamf_` oder enthält
    `wissensmodul`). Wissenstexte zählen in der Auswahl nicht mit und kommen nie auf einen
    Infoplatz; in der normalen Auswahl bleiben sie wie vorher.
 3. **Zusatz:** aus den bis zu 50 Kandidaten zur Originalfrage in Reranker-Folge die ersten
    fehlenden echten Infoseiten mit Reranker-Score ≥ 0,02, deren Abschnitt (gleiche id) noch nicht
    gewählt ist. Gezählt wird im Endergebnis der Suche, also nach Auswahlstufe (mit
    Kategorieregel, 3f Punkt 6) und Kursnummernsuche: Eine Infoseite, die eine Kategorieseite
-   ersetzt hat, zählt mit. Angeheftete Dokumente und veraltete Kurse bleiben draußen.
+   ersetzt hat, zählt mit, auch mit einem Score unter 0,02; sie kann so einen besser bewerteten
+   Zusatz zur Originalfrage verdrängen. Angeheftete Dokumente und veraltete Kurse bleiben draußen.
 4. **Suche:** Ist die Suchfrage die Originalfrage und kein Metadatenfilter aktiv, reicht der Pool
    des normalen Laufs: Der Reranker gibt dann bis zu 50 Kandidaten zurück (mit Kategorieregel
    alle), die Auswahlstufe sieht weiter nur die ersten `max(topN, 12)` als Pool. Sonst läuft dieselbe Suchfunktion ein zweites Mal
