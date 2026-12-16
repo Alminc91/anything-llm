@@ -21,8 +21,9 @@ const INFO_POOL = 50;
 /** Zeitgrenze der eigenen Suche, gerechnet ab ihrem Start. */
 const INFO_SEARCH_TIMEOUT_MS = 3000;
 
-// Namensregeln für Übersichten und eigene Wissenstexte: contextSelection.js
-// (isOverviewPage, isKnowledgeText), gemeinsam mit der Kategorieregel.
+// Namensregeln für Übersichten, Lehrkräfte-Seiten und eigene Wissenstexte:
+// contextSelection.js (isOverviewPage, isKnowledgeText), gemeinsam mit dem
+// Ersatz der Kategorieregel.
 const COURSE_NUMBER_LINE = /^Kursnummer:/m;
 
 /**

@@ -1760,6 +1760,26 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
       .map((l) => JSON.parse(l));
 
   const POOL = 12;
+  // Dieselbe Liste mit der Kategorieregel im Standard (KIE-619), Ersatz auch
+  // hinter dem Pool: gleiche Anzahl, und die Kurse der Stufenregel stehen
+  // unverändert vor den Ersatzkursen
+  let replaced = 0;
+  const checkCategoryCap = (entry, rows, ohne) => {
+    const mit = selectContexts(rows, {
+      topN: 4,
+      today: TODAY,
+      settings: { maxCategory: 1 },
+      reserve: toRows(entry.kandidaten).slice(POOL),
+    });
+    const courses = (out) =>
+      ids(out.selected.filter((r) => parseIsoDay(r.start_date) !== null));
+    expect(mit.selected).toHaveLength(ohne.selected.length);
+    expect(courses(mit).slice(0, courses(ohne).length)).toEqual(courses(ohne));
+    replaced += mit.categoryCap.replaced;
+  };
+  beforeEach(() => {
+    replaced = 0;
+  });
   const replay = (file) => {
     const stats = {
       lists: 0,
@@ -1777,6 +1797,7 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
       // Produktionspool: der Reranker liefert topK = max(topN, 12) Zeilen.
       const rows = toRows(entry.kandidaten).slice(0, POOL);
       const out = run(rows);
+      checkCategoryCap(entry, rows, out);
       const cls = rows.map((r) => classifyRow(r, TODAY));
       if (!cls.some((c) => c.score !== null)) {
         // degradierte Liste (Parallel-Lauf ohne Scores) → identisch
@@ -1826,6 +1847,7 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
     expect(stats.valid).toBe(40);
     expect(stats.nextFirst).toBe(stats.withNext);
     expect(stats.withNext).toBeGreaterThan(0);
+    expect(replaced).toBeGreaterThan(0);
     console.info(`replay-intern: ${summary(stats)}`);
   });
 
@@ -1834,12 +1856,13 @@ describe("selectContexts: Replay der Messdaten 08.10.2026", () => {
     expect(stats.lists).toBe(40);
     expect(stats.valid).toBe(17);
     expect(stats.nextFirst).toBe(stats.withNext);
+    expect(replaced).toBeGreaterThan(0);
     console.info(`replay-intern-degradiert: ${summary(stats)}`);
   });
 });
 
 describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
-  // Kategorieseite nach der Namensregel der Infoplätze (isOverviewPage)
+  // Kursübersicht nach der Namensregel (COURSE_OVERVIEW_TITLE)
   const kat = (id, score) => ({
     id,
     title: `vhs_${id}_kategorie.html`,
@@ -1851,6 +1874,11 @@ describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
   const wissen = (id, score) => ({
     ...info(id, score),
     title: `bamf_${id}.txt`,
+  });
+  // Lehrkräfte-Seite (D3): keine Kategorieseite, aber auch nie Ersatz
+  const profil = (id, score) => ({
+    ...info(id, score),
+    title: `vhs_dozenten_${id}.html`,
   });
   const CAP = (max) => ({ ...STANDARD, maxCategory: max });
   const pairs = (swaps) => swaps.map((s) => [s.row.id, s.reason]);
@@ -1933,7 +1961,7 @@ describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
     const random = mulberry32(619);
     const pick = (list) => list[Math.floor(random() * list.length)];
     const isKat = (r) => /_kategorie/.test(r.title);
-    const isErsatz = (r) => !isKat(r) && !/^bamf_/.test(r.title);
+    const isErsatz = (r) => !isKat(r) && !/^bamf_|_dozenten_/.test(r.title);
     let replaced = 0;
     let kept = 0;
     for (let t = 0; t < 3000; t++) {
@@ -1947,6 +1975,7 @@ describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
             () => kurs(`K${i}`, score, start, random() > 0.2),
             () => info(`i${i}`, score),
             () => wissen(`w${i}`, score),
+            () => profil(`p${i}`, score),
           ])();
         })
       );
@@ -2081,6 +2110,76 @@ describe("Kategorieregel (KIE-619, COURSE_SELECTION_MAX_CATEGORY)", () => {
       const out = run(c, 4, CAP(1));
       expect(ids(out.selected)).toEqual(["a", "K2", "K1", "K3"]);
       expect(out.categoryCap).toEqual({ max: 1, replaced: 1, kept: 0 });
+    });
+  });
+
+  describe("Lehrkräfte-Seiten (D3)", () => {
+    const NICHTS = { max: 1, replaced: 0, kept: 0 };
+
+    test("mehrere Dozentenprofile bleiben stehen", () => {
+      const c = [
+        profil("a", 0.94),
+        profil("b", 0.93),
+        profil("c", 0.92),
+        kurs("K1", 0.5, "2026-11-01"),
+        info("agb", 0.001),
+        info("anfahrt", 0.0008),
+      ];
+      const out = run(c, 4, CAP(1));
+      expect(ids(out.selected)).toEqual(["a", "b", "c", "K1"]);
+      expect(out.categoryCap).toEqual(NICHTS);
+      // auch bei aktiver Stufe und für jede Schreibweise des Musters
+      const titles = ["lehrkraefte.html", "vhs_Dozentin_x.html", "kursleitung"];
+      const aktiv = [
+        ...titles.map((title, i) => ({ ...profil(`p${i}`, 0.9), title })),
+        kurs("K1", 0.5, "2026-11-01"),
+        kurs("K2", 0.2, "2026-11-02"),
+        info("agb", 0.1),
+      ];
+      expect(ids(run(aktiv, 4, CAP(1)).selected)).toEqual([
+        "p0",
+        "p1",
+        "p2",
+        "K1",
+      ]);
+    });
+
+    test("ein Profil ist nie Ersatz", () => {
+      const c = [
+        kat("a", 0.9),
+        kat("b", 0.8),
+        profil("p", 0.7),
+        info("kontakt", 0.1),
+      ];
+      expect(ids(run(c, 2, CAP(1)).selected)).toEqual(["a", "kontakt"]);
+      const ohne = run(c.slice(0, 3), 2, CAP(1));
+      expect(ids(ohne.selected)).toEqual(["a", "b"]);
+      expect(ohne.categoryCap).toEqual({ max: 1, replaced: 0, kept: 1 });
+    });
+
+    test("Übersichten und Profile: nur die überzähligen Übersichten weichen", () => {
+      const c = [
+        profil("p1", 0.95),
+        kat("a", 0.9),
+        profil("p2", 0.85),
+        kat("b", 0.8),
+        kat("c", 0.7),
+        profil("p3", 0.6),
+        info("kontakt", 0.5),
+        kurs("K1", 0.4, "2026-11-01"),
+      ];
+      const out = run(c, 5, CAP(1));
+      expect(ids(out.selected)).toEqual(["p1", "a", "p2", "kontakt", "K1"]);
+      expect(out.categoryCap).toEqual({ max: 1, replaced: 2, kept: 0 });
+    });
+
+    test("trifft ein Titel beide Muster, ist er eine Kursübersicht", () => {
+      const c = [
+        kat("a", 0.9),
+        { ...profil("p", 0.8), title: "vhs_dozenten_kategorie.html" },
+        info("kontakt", 0.1),
+      ];
+      expect(ids(run(c, 2, CAP(1)).selected)).toEqual(["a", "kontakt"]);
     });
   });
 

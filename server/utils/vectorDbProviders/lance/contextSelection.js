@@ -69,13 +69,15 @@
  * 6. Kategorieregel (KIE-619, Spezifikation issues/KIE-619-kategorieregel.md,
  *    Env COURSE_SELECTION_MAX_CATEGORY, Standard 1, 0 = aus): Nach den
  *    Regeln 1 bis 5, in jedem Zweig, stehen unter den gewählten Dokumenten
- *    höchstens so viele Kategorieseiten (Namensregel der Infoplätze,
- *    isOverviewPage). Die rangniedrigsten überzähligen weichen den
- *    nächstbesten Nicht-Kategorie-Treffern der Kandidatenreihenfolge (Kurse
- *    oder Infoseiten, ohne Boden; eigene Wissenstexte nicht), auch hinter dem
- *    Pool der Stufe (`reserve`). Fehlt Ersatz, bleiben sie: nie weniger
- *    Dokumente. Ersatzkurse stehen hinter den Kursplätzen der Stufenregel,
- *    Ersatz-Infoseiten auf ihrem Platz der Kandidatenreihenfolge.
+ *    höchstens so viele Kategorieseiten (Kursübersichten und Kurssuche nach
+ *    dem Titel, COURSE_OVERVIEW_TITLE), gezählt je Abschnitt. Lehrkräfte-
+ *    Seiten zählen nicht (D3): Profile verschiedener Personen ersetzen sich
+ *    nicht. Die rangniedrigsten überzähligen weichen den nächstbesten Kursen
+ *    oder Infoseiten der Kandidatenreihenfolge (ohne Boden; Lehrkräfte-Seiten
+ *    und eigene Wissenstexte nicht), auch hinter dem Pool der Stufe
+ *    (`reserve`). Fehlt Ersatz, bleiben sie: nie weniger Dokumente.
+ *    Ersatzkurse stehen hinter den Kursplätzen der Stufenregel, Ersatz-
+ *    Infoseiten auf ihrem Platz der Kandidatenreihenfolge.
  *
  * Kandidaten werden nie verändert; die Ausgabe enthält dieselben Objekt-
  * Referenzen wie die Eingabe.
@@ -113,12 +115,18 @@ const INFO_SLOTS_MIN_SCORE = 0.02;
  */
 const SELECTION_MAX_CATEGORY = 1;
 /**
- * Titel von Kursübersichten, Kurssuche- und Lehrkräfte-Seiten. Eine Quelle
- * für die Infoplätze (infoSlots.js) und Regel 6; hier statt in infoSlots.js,
- * weil infoSlots.js dieses Modul lädt.
+ * Titel von Kursübersichten und Kurssuche-Seiten: die Kategorieseiten der
+ * Regel 6. Zusammen mit TEACHER_TITLE auch für die Infoplätze (infoSlots.js);
+ * hier statt dort, weil infoSlots.js dieses Modul lädt.
  */
-const OVERVIEW_TITLE =
-  /kategorie|_kurse_|_kurse\.|_programm_|kursuebersicht|lehrkraefte|dozent|kursleit|kurssuche(_liste)?\.html|kurssuche_suche|_programm\.html|kursprogramm_/i;
+const COURSE_OVERVIEW_TITLE =
+  /kategorie|_kurse_|_kurse\.|_programm_|kursuebersicht|kurssuche(_liste)?\.html|kurssuche_suche|_programm\.html|kursprogramm_/i;
+/**
+ * Titel von Lehrkräfte-Seiten (Listen und Profile): nie Zusatz und nie Ersatz,
+ * aber keine Kategorieseite (D3). Trifft ein Titel beide Muster, ist er eine
+ * Kursübersicht.
+ */
+const TEACHER_TITLE = /lehrkraefte|dozent|kursleit/i;
 /**
  * Eigene Wissenstexte (BAMF, Wissensmodule): allgemein formuliert und deshalb
  * auch bei fremden Fragen hoch bewertet, auf Zusatz- und Ersatzplätzen
@@ -323,13 +331,14 @@ function normalizeSettings(settings) {
 }
 
 /**
- * Kategorieseite (Regel 6, Infoplätze): Titel nach der Namensregel für
- * Kursübersichten, Kurssuche- und Lehrkräfte-Seiten.
+ * Kursübersicht, Kurssuche- oder Lehrkräfte-Seite nach dem Titel: nie auf
+ * einem Infoplatz und nie Ersatz nach Regel 6.
  * @param {{title?: string}|null} row
  * @returns {boolean}
  */
 function isOverviewPage(row) {
-  return OVERVIEW_TITLE.test(String(row?.title ?? ""));
+  const title = String(row?.title ?? "");
+  return COURSE_OVERVIEW_TITLE.test(title) || TEACHER_TITLE.test(title);
 }
 
 /**
@@ -342,14 +351,19 @@ function isKnowledgeText(row) {
 }
 
 const isRow = (row) => row !== null && typeof row === "object";
-/** Kategorieseite im Sinn von Regel 6: kein datierter Kurs, Übersichtstitel. */
+/** Kategorieseite nach Regel 6: kein datierter Kurs, Titel einer Kursübersicht. */
 const isCategoryRow = (row) =>
-  isRow(row) && parseIsoDay(row.start_date) === null && isOverviewPage(row);
-/** Ersatz nach Regel 6: Kurs oder Infoseite, kein eigener Wissenstext. */
+  isRow(row) &&
+  parseIsoDay(row.start_date) === null &&
+  COURSE_OVERVIEW_TITLE.test(String(row.title ?? ""));
+/**
+ * Ersatz nach Regel 6: datierter Kurs oder eine Seite, die weder Übersicht
+ * oder Lehrkräfte-Seite noch eigener Wissenstext ist.
+ */
 const isReplacementRow = (row) =>
   isRow(row) &&
-  !isCategoryRow(row) &&
-  (parseIsoDay(row.start_date) !== null || !isKnowledgeText(row));
+  (parseIsoDay(row.start_date) !== null ||
+    (!isOverviewPage(row) && !isKnowledgeText(row)));
 
 /**
  * Regel 6: überzählige Kategorieseiten unter `chosen` und ihr Ersatz.
@@ -628,24 +642,28 @@ const NO_PERSON = () => ({ keys: [], courses: 0, applied: false });
  *   reason:string|null, changed:boolean, reordered:boolean,
  *   courseQuery:boolean, rule:string, swappedIn:object[],
  *   swappedOut:object[], person:{keys:string[], courses:number,
- *   applied:boolean}}}
+ *   applied:boolean}, categoryCap?:{max:number, replaced:number,
+ *   kept:number}}}
  *   `selected` in Ausgabereihenfolge. `rerankRanks[k]`: Rang von
  *   `selected[k]` vor der Stufe, 0-basiert in der Kandidatenreihenfolge
- *   (= Reranker-Folge, K-R3); im Rückfall 0 bis topN − 1. `changed`: andere
- *   Menge als die Score-Top-N; `reordered`: andere Reihenfolge als die
+ *   (= Reranker-Folge, K-R3); im Rückfall ohne Tausch nach Regel 6 genau
+ *   0 bis topN − 1. `changed`: andere Menge als die Score-Top-N; `reordered`: andere Reihenfolge als die
  *   Kandidatenreihenfolge der gewählten Menge.
  *   `swappedIn`/`swappedOut`: {row, rerankRank, score, naehe, state, kind,
  *   reason}; reason `datum` (Kurs gegen gleich relevanten mit zeitlichem
  *   Vorrang getauscht), `deckel` (Nicht-Kurs-Dokument durch Kurs ersetzt)
  *   oder `kategorie` (Regel 6, als eigener Schritt danach angehängt).
- *   Je Grund gibt es gleich viele ein- wie ausgewechselte Dokumente;
- *   `swappedIn` in Ausgabereihenfolge, `swappedOut` in Kandidatenreihenfolge.
+ *   Je Grund gibt es gleich viele ein- wie ausgewechselte Dokumente. Zuerst
+ *   stehen `datum` und `deckel` (`swappedIn` in Ausgabereihenfolge,
+ *   `swappedOut` in Kandidatenreihenfolge), danach `kategorie`, beide in
+ *   Kandidatenreihenfolge. Holt Regel 6 ein Dokument zurück, das die Stufe
+ *   ausgewechselt hatte, steht es in beiden Listen und wird ausgeliefert.
  *   `person` (Regel 2b): erkannte Schlüssel (Nachnamen, in
  *   Kandidatenreihenfolge), Zahl der Kurse mit Schlüssel und ob ein
  *   Führender einen Schlüssel trug. Nur für die Suchspur, die daraus keine
  *   Namen übernimmt (NAK-3).
- *   `categoryCap` (fehlt, wenn Regel 6 aus ist): {max, replaced, kept}
- *   (ersetzte und mangels Ersatz behaltene überzählige Kategorieseiten).
+ *   `categoryCap` (fehlt, wenn Regel 6 aus ist): Höchstzahl, ersetzte und
+ *   mangels Ersatz behaltene überzählige Kategorieseiten, je Abschnitt.
  */
 function selectContexts(
   candidates,
@@ -830,8 +848,6 @@ module.exports = {
   SELECTION_POOL_MIN,
   COURSE_QUERY_MIN,
   MAX_NON_COURSE,
-  OVERVIEW_TITLE,
-  KNOWLEDGE_TITLE,
   isOverviewPage,
   isKnowledgeText,
   parseIsoDay,
